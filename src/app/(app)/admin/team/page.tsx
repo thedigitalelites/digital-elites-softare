@@ -1,54 +1,62 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { setUserActiveAction } from "@/actions/admin";
-import { ResetPasswordForm, RoleSelect, TeamMemberForm } from "@/components/admin-forms";
+import { AccountActions, InviteForm, RoleSelect } from "@/components/admin-forms";
 import { ActionButton, ConfirmButton } from "@/components/forms";
-import { CostRateForm, FinanceAccessSwitch } from "@/components/finance-forms";
-import { PeopleAccessSwitch } from "@/components/people-forms";
-import { SalesAccessSwitch } from "@/components/sales-forms";
-import { Avatar, PageHeader } from "@/components/ui";
-import { assignableRoles, canManageUser } from "@/lib/access";
-import { requireAdmin } from "@/lib/auth";
+import { CostRateForm } from "@/components/finance-forms";
+import { Avatar, PageHeader, ViewOnlyNote } from "@/components/ui";
+import { can, canAssignRole, canManageUser } from "@/lib/access";
+import { requireCan } from "@/lib/auth";
 import { listUsers } from "@/lib/data";
 import { formatDate } from "@/lib/format";
+import { requiresTwoFactor } from "@/lib/permissions";
+import { listRoles } from "@/lib/role-data";
 import { getToday } from "@/lib/workspace";
 
 export const metadata: Metadata = { title: "Team" };
 
-const ROLE_LABEL = { owner: "Owner", admin: "Admin", member: "Member", client: "Client" } as const;
-
 export default async function TeamPage() {
-  const admin = await requireAdmin();
-  const [users, { today }] = await Promise.all([listUsers(), getToday()]);
+  const admin = await requireCan("settings");
+  const [users, roles, { today }] = await Promise.all([listUsers(), listRoles(), getToday()]);
   const team = users.filter((u) => u.role !== "client");
   const clientUsers = users.filter((u) => u.role === "client");
-  const roles = assignableRoles(admin).filter((r): r is "admin" | "member" => r !== "client");
+  const canEdit = can(admin, "settings", "edit");
+  // Hourly cost is pay information: the column exists only for roles that include pay.
+  const seesCost = can(admin, "pay");
+  const roleById = new Map(roles.map((r) => [r.id, r]));
+  const teamRoles = roles.filter((r) => r.kind !== "client" && canAssignRole(admin, r)).map((r) => ({ id: r.id, name: r.name, description: r.description }));
+  const defaultRole = roles.find((r) => r.key === "delivery_member");
 
   return (
-    <div className="max-w-5xl">
+    <div className="max-w-6xl">
       <PageHeader
         title="Team"
-        description="Who can sign in, what they can do, and when they last did. Sales and Finance hold deal values, invoices and profit, and People access opens everyone's records, leave and pay, so members get each only when you switch it on. Hourly cost is what an hour of someone's time costs the business; it is used for project profit and shown only here."
-      />
+        description="Who can sign in, the role that decides what each person can do, and when they last signed in. Change what a role allows on the Roles page."
+      >
+        <Link href="/admin/roles" className="btn btn-secondary">
+          Roles
+        </Link>
+      </PageHeader>
+      {canEdit ? null : <ViewOnlyNote what="the team" />}
 
       <div className="mb-8 overflow-x-auto">
-        <table className="table min-w-[78rem]">
+        <table className="table min-w-[64rem]">
           <thead>
             <tr>
               <th>Name</th>
               <th>Email</th>
               <th>Role</th>
-              <th>Sales access</th>
-              <th>Finance access</th>
-              <th>People access</th>
-              <th>Hourly cost</th>
+              <th>Two-factor</th>
+              {seesCost ? <th>Hourly cost</th> : null}
               <th>Last signed in</th>
-              <th>Account</th>
+              {canEdit ? <th>Account</th> : null}
             </tr>
           </thead>
           <tbody>
             {team.map((u) => {
               const manageable = canManageUser(admin, u);
+              const role = roleById.get(u.roleId);
+              const needsTwoFactor = role ? requiresTwoFactor({ role: role.kind, permissions: role.permissions }) : false;
               return (
                 <tr key={u.id}>
                   <td>
@@ -60,83 +68,56 @@ export default async function TeamPage() {
                   </td>
                   <td>{u.email}</td>
                   <td>
-                    {manageable && admin.role === "owner" && u.role !== "owner" && u.isActive ? (
-                      <RoleSelect userId={u.id} role={u.role as "admin" | "member"} name={u.name} />
+                    {manageable && u.isActive && (u.role !== "admin" || admin.role === "owner") ? (
+                      <RoleSelect userId={u.id} roleId={u.roleId} name={u.name} roles={teamRoles} />
                     ) : (
-                      ROLE_LABEL[u.role]
+                      u.roleName
                     )}
                   </td>
                   <td>
-                    {u.role === "member" ? (
-                      manageable && u.isActive ? (
-                        <SalesAccessSwitch userId={u.id} name={u.name} allowed={u.salesAccess} />
-                      ) : u.salesAccess ? (
-                        "Yes"
-                      ) : (
-                        <span className="text-faint">No</span>
-                      )
+                    {u.twoFactorOn ? (
+                      "On"
+                    ) : needsTwoFactor ? (
+                      <span className="font-semibold text-warn">Required, not set up</span>
                     ) : (
-                      <span className="text-muted">Always</span>
+                      <span className="text-faint">Off</span>
                     )}
                   </td>
-                  <td>
-                    {u.role === "member" ? (
-                      manageable && u.isActive ? (
-                        <FinanceAccessSwitch userId={u.id} name={u.name} allowed={u.financeAccess} />
-                      ) : u.financeAccess ? (
-                        "Yes"
-                      ) : (
-                        <span className="text-faint">No</span>
-                      )
-                    ) : (
-                      <span className="text-muted">Always</span>
-                    )}
-                  </td>
-                  <td>
-                    {u.role === "member" ? (
-                      manageable && u.isActive ? (
-                        <PeopleAccessSwitch userId={u.id} name={u.name} allowed={u.peopleAccess} />
-                      ) : u.peopleAccess ? (
-                        "Yes"
-                      ) : (
-                        <span className="text-faint">No</span>
-                      )
-                    ) : (
-                      <span className="text-muted">Always</span>
-                    )}
-                  </td>
-                  <td>
-                    <CostRateForm userId={u.id} name={u.name} rate={u.costRate} />
-                  </td>
+                  {seesCost ? (
+                    <td>
+                      <CostRateForm userId={u.id} name={u.name} rate={u.costRate} />
+                    </td>
+                  ) : null}
                   <td className="text-body">
-                    {u.lastLoginAt ? formatDate(u.lastLoginAt.toISOString().slice(0, 10), today) : <span className="text-faint">Never</span>}
-                    {u.mustChangePassword ? <span className="chip ml-2">Temporary password</span> : null}
+                    {!u.isActive ? (
+                      <span className="font-semibold text-danger">Deactivated</span>
+                    ) : !u.passwordSetAt ? (
+                      <span className="chip bg-warn-soft text-warn">Invited, not accepted</span>
+                    ) : u.lastLoginAt ? (
+                      formatDate(u.lastLoginAt.toISOString().slice(0, 10), today)
+                    ) : (
+                      <span className="text-faint">Never</span>
+                    )}
                   </td>
-                  <td>
-                    {!u.isActive ? <span className="mr-2 font-semibold text-danger">Deactivated</span> : null}
-                    {manageable ? (
-                      <span className="inline-flex flex-wrap items-center gap-2">
-                        {u.isActive ? (
-                          <ConfirmButton
-                            action={setUserActiveAction.bind(null, u.id, false)}
-                            label="Deactivate"
-                            confirmLabel="Confirm deactivate"
-                            className="btn btn-ghost btn-sm text-danger"
-                          />
-                        ) : (
-                          <ActionButton action={setUserActiveAction.bind(null, u.id, true)}>Reactivate</ActionButton>
-                        )}
-                        {u.isActive ? (
-                          <details className="relative">
-                            <summary className="btn btn-ghost btn-sm cursor-pointer list-none">Reset password</summary>
-                            <div className="absolute right-0 z-10 mt-1 w-72 rounded-lg border border-line-strong bg-surface p-3 shadow-[0_8px_24px_rgba(17,17,17,0.12)]">
-                              <ResetPasswordForm userId={u.id} name={u.name} />
-                            </div>
-                          </details>
-                        ) : null}
-                      </span>
-                    ) : null}
-                  </td>
+                  {canEdit ? (
+                    <td>
+                      {manageable ? (
+                        <span className="flex flex-col items-start gap-2">
+                          {u.isActive ? <AccountActions userId={u.id} name={u.name} accepted={u.passwordSetAt !== null} twoFactorOn={u.twoFactorOn} /> : null}
+                          {u.isActive ? (
+                            <ConfirmButton
+                              action={setUserActiveAction.bind(null, u.id, false)}
+                              label="Deactivate"
+                              confirmLabel="Confirm deactivate"
+                              className="btn btn-ghost btn-sm text-danger"
+                            />
+                          ) : (
+                            <ActionButton action={setUserActiveAction.bind(null, u.id, true)}>Reactivate</ActionButton>
+                          )}
+                        </span>
+                      ) : null}
+                    </td>
+                  ) : null}
                 </tr>
               );
             })}
@@ -144,18 +125,20 @@ export default async function TeamPage() {
         </table>
       </div>
 
-      <section className="mb-10 max-w-2xl rounded-xl border border-line-strong p-4" aria-labelledby="add-member">
-        <h2 id="add-member" className="section-title mb-3">
-          Add a team member
-        </h2>
-        <TeamMemberForm roles={roles} />
-      </section>
+      {canEdit ? (
+        <section className="mb-10 max-w-3xl rounded-xl border border-line-strong p-4" aria-labelledby="add-member">
+          <h2 id="add-member" className="section-title mb-3">
+            Invite a team member
+          </h2>
+          <InviteForm roles={teamRoles} defaultRoleId={defaultRole?.id} />
+        </section>
+      ) : null}
 
       <section aria-labelledby="client-users">
         <h2 id="client-users" className="section-title">
           Client portal users
         </h2>
-        <p className="hint mb-3">Added and managed from each client&apos;s page.</p>
+        <p className="hint mb-3">Invited and managed from each client&apos;s page.</p>
         {clientUsers.length === 0 ? (
           <p className="text-muted">No client users yet.</p>
         ) : (
@@ -164,12 +147,13 @@ export default async function TeamPage() {
               <li key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
                 <span className="font-semibold text-ink">{u.name}</span>
                 <span>{u.email}</span>
+                <span className="text-muted">{u.roleName}</span>
                 {u.clientId ? (
                   <Link href={`/clients/${u.clientId}`} className="link">
                     {u.clientName}
                   </Link>
                 ) : null}
-                {u.isActive ? null : <span className="font-semibold text-danger">Deactivated</span>}
+                {u.isActive ? !u.passwordSetAt ? <span className="chip bg-warn-soft text-warn">Invited, not accepted</span> : null : <span className="font-semibold text-danger">Deactivated</span>}
               </li>
             ))}
           </ul>

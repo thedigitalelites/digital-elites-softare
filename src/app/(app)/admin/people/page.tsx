@@ -2,17 +2,18 @@ import type { Metadata } from "next";
 import { deleteHolidayAction, setChecklistTemplateArchivedAction, setLeaveTypeArchivedAction } from "@/actions/people";
 import { ActionButton, ConfirmButton } from "@/components/forms";
 import { ChecklistTemplateForm, HolidayForm, LeaveTypeForm, WeekendForm } from "@/components/people-forms";
-import { PageHeader } from "@/components/ui";
-import { requireAdmin } from "@/lib/auth";
+import { Editable, PageHeader, ViewOnlyNote } from "@/components/ui";
+import { requireCan } from "@/lib/auth";
 import { addDays, formatDate } from "@/lib/format";
 import { CHECKLIST_KIND_LABEL } from "@/lib/people";
 import { listChecklistTemplates, listHolidays, listLeaveTypes } from "@/lib/people-data";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { can } from "@/lib/access";
 
 export const metadata: Metadata = { title: "People settings" };
 
 export default async function PeopleSettingsPage() {
-  await requireAdmin();
+  const user = await requireCan("settings");
   const { today } = await getToday();
   const [types, days, templates, ws] = await Promise.all([
     listLeaveTypes({ includeArchived: true }),
@@ -23,6 +24,8 @@ export default async function PeopleSettingsPage() {
 
   return (
     <div className="max-w-4xl">
+      {can(user, "settings", "edit") ? null : <ViewOnlyNote what="these settings" />}
+      <Editable when={can(user, "settings", "edit")}>
       <PageHeader title="People settings" description="The kinds of leave you offer, the days nobody works, and the checklists for people joining and leaving." />
 
       <section className="mb-12" aria-labelledby="ps-leave">
@@ -116,6 +119,7 @@ export default async function PeopleSettingsPage() {
           <ChecklistTemplateForm />
         </div>
       </section>
+      </Editable>
     </div>
   );
 }

@@ -5,9 +5,9 @@ import { setContactArchivedAction } from "@/actions/sales";
 import { ActionButton, ConfirmButton } from "@/components/forms";
 import { ActivityForm, ContactForm, DealCreateForm } from "@/components/sales-forms";
 import { ActivityTimeline, DealTable } from "@/components/sales-ui";
-import { PageHeader } from "@/components/ui";
-import { isAdmin } from "@/lib/access";
-import { requireSales } from "@/lib/auth";
+import { Editable, PageHeader, ViewOnlyNote } from "@/components/ui";
+import { can } from "@/lib/access";
+import { requireCan } from "@/lib/auth";
 import {
   getContact,
   listActivities,
@@ -23,7 +23,7 @@ import { getToday, getWorkspace } from "@/lib/workspace";
 export const metadata: Metadata = { title: "Contact" };
 
 export default async function ContactPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requireSales();
+  const user = await requireCan("contacts");
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const contact = await getContact(user, id);
@@ -45,6 +45,8 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
 
   return (
     <div className="max-w-6xl">
+      {can(user, "contacts", "edit") ? null : <ViewOnlyNote what="this contact" />}
+      <Editable when={can(user, "contacts", "edit")}>
       <p className="mb-2">
         <Link href="/sales/contacts" className="link">
           Contacts
@@ -140,9 +142,10 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
           <div className="mb-5 rounded-xl border border-line-strong p-4">
             <ActivityForm targetType="contact" targetId={contact.id} people={people} me={user.id} />
           </div>
-          <ActivityTimeline items={activity} today={today} viewer={{ id: user.id, admin: isAdmin(user.role) }} />
+          <ActivityTimeline items={activity} today={today} viewer={{ id: user.id, admin: can(user, "contacts", "delete") || can(user, "deals", "delete") }} />
         </section>
       </div>
+      </Editable>
     </div>
   );
 }

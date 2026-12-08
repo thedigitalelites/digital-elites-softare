@@ -6,7 +6,7 @@ import { ConfirmButton } from "@/components/forms";
 import { AttendanceCorrectForm, CheckInButton } from "@/components/people-forms";
 import { Stat, StatRow, Tabs } from "@/components/sales-ui";
 import { EmptyState, PageHeader } from "@/components/ui";
-import { canUsePeople } from "@/lib/access";
+import { can } from "@/lib/access";
 import { requireStaff } from "@/lib/auth";
 import { monthsEndingAt } from "@/lib/finance";
 import { formatDate, formatMinutes } from "@/lib/format";
@@ -22,7 +22,9 @@ const monthLabel = (key: string) => monthName.format(new Date(Date.UTC(Number(ke
 
 export default async function AttendancePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const user = await requireStaff();
-  const hr = canUsePeople(user);
+  // Seeing everyone's attendance and correcting it are separate permissions.
+  const hr = can(user, "leave");
+  const corrects = can(user, "leave", "edit");
   const sp = await searchParams;
   const [{ today }, ws] = await Promise.all([getToday(), getWorkspace()]);
   const months = monthsEndingAt(today, 6).reverse();
@@ -125,7 +127,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                     <th>In</th>
                     <th>Out</th>
                     <th className="text-right">Time</th>
-                    {hr ? <th className="text-right">Correct the hours</th> : null}
+                    {corrects ? <th className="text-right">Correct the hours</th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -138,7 +140,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                         {e.edited ? <span className="ml-2 text-muted">corrected</span> : null}
                       </td>
                       <td className="tabular text-right">{e.checkOut ? formatMinutes(workedMinutes(e.checkIn, e.checkOut, e.checkOut)) : ""}</td>
-                      {hr ? (
+                      {corrects ? (
                         <td>
                           <div className="flex flex-wrap items-center justify-end gap-2">
                             <AttendanceCorrectForm id={e.id} day={e.workDate} />

@@ -15,7 +15,7 @@ import {
   tasks,
 } from "@/db/schema";
 import { audit } from "@/lib/audit";
-import { requireAdmin, requireStaff } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { isHexColor } from "@/lib/brand";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { insertProject } from "@/lib/project-create";
@@ -49,7 +49,7 @@ const clientSchema = z.object({
 });
 
 export async function createClientAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("clients", "create");
   const parsed = clientSchema.safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const [row] = await db
@@ -67,7 +67,7 @@ export async function createClientAction(_prev: FormState, formData: FormData): 
 }
 
 export async function updateClientAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("clients", "edit");
   const parsed = clientSchema.extend({ id: zId }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { id, ...values } = parsed.data;
@@ -85,7 +85,7 @@ export async function updateClientAction(_prev: FormState, formData: FormData): 
 }
 
 export async function setClientArchivedAction(clientId: string, archived: boolean): Promise<FormState> {
-  const user = await requireAdmin();
+  const user = await requireCan("clients", "delete");
   if (!zId.safeParse(clientId).success) return fail("That client could not be found.");
   const [row] = await db
     .update(clients)
@@ -121,7 +121,7 @@ const createProjectSchema = z.object({
 });
 
 export async function createProjectAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "create");
   const parsed = createProjectSchema.safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const values = parsed.data;
@@ -152,7 +152,7 @@ const updateProjectSchema = z.object({
 });
 
 export async function updateProjectAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   const parsed = updateProjectSchema.safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { id, budgetHours, ...values } = parsed.data;
@@ -181,7 +181,7 @@ export async function updateProjectAction(_prev: FormState, formData: FormData):
 }
 
 export async function setProjectArchivedAction(projectId: string, archived: boolean): Promise<FormState> {
-  const user = await requireAdmin();
+  const user = await requireCan("projects", "delete");
   if (!zId.safeParse(projectId).success) return fail("That project could not be found.");
   const [row] = await db
     .update(projects)
@@ -204,7 +204,7 @@ export async function setProjectArchivedAction(projectId: string, archived: bool
 // Lists ----------------------------------------------------------------------
 
 export async function addListAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   const parsed = z.object({ projectId: zId, name: zName("List name", 60) }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { projectId, name } = parsed.data;
@@ -227,7 +227,7 @@ export async function addListAction(_prev: FormState, formData: FormData): Promi
 }
 
 export async function deleteListAction(listId: string): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   if (!zId.safeParse(listId).success) return fail("That list could not be found.");
   const [row] = await db.delete(lists).where(eq(lists.id, listId)).returning();
   if (!row) return fail("That list no longer exists.");
@@ -251,7 +251,7 @@ const statusFields = {
 };
 
 export async function addStatusAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   const parsed = z.object({ projectId: zId, ...statusFields }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { projectId, ...values } = parsed.data;
@@ -274,7 +274,7 @@ export async function addStatusAction(_prev: FormState, formData: FormData): Pro
 }
 
 export async function updateStatusAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   const parsed = z.object({ id: zId, ...statusFields }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { id, ...values } = parsed.data;
@@ -326,7 +326,7 @@ export async function updateStatusAction(_prev: FormState, formData: FormData): 
 }
 
 export async function deleteStatusAction(statusId: string): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   if (!zId.safeParse(statusId).success) return fail("That status could not be found.");
   const result = await db.transaction(async (tx) => {
     const [current] = await tx.select().from(statuses).where(eq(statuses.id, statusId)).limit(1);

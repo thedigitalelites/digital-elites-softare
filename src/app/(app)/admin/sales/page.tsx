@@ -4,24 +4,27 @@ import Link from "next/link";
 import { deleteStageAction, moveStageAction, setCustomFieldArchivedAction } from "@/actions/sales";
 import { ActionButton, ConfirmButton } from "@/components/forms";
 import { CustomFieldForm, LeadFormSwitch, StageForm } from "@/components/sales-forms";
-import { PageHeader } from "@/components/ui";
-import { requireAdmin } from "@/lib/auth";
+import { Editable, PageHeader, ViewOnlyNote } from "@/components/ui";
+import { requireCan } from "@/lib/auth";
 import { CUSTOM_FIELD_ENTITIES, CUSTOM_FIELD_ENTITY_LABEL, CUSTOM_FIELD_TYPE_LABEL } from "@/lib/sales";
 import { listCustomFields, listStagesWithCounts } from "@/lib/sales-data";
 import { getWorkspace } from "@/lib/workspace";
+import { can } from "@/lib/access";
 
 export const metadata: Metadata = { title: "Sales settings" };
 
 export default async function SalesSettingsPage() {
-  const admin = await requireAdmin();
+  const user = await requireCan("settings");
   const [stages, fields, ws] = await Promise.all([
-    listStagesWithCounts(admin),
-    listCustomFields(admin, { includeArchived: true }),
+    listStagesWithCounts(user),
+    listCustomFields(user, { includeArchived: true }),
     getWorkspace(),
   ]);
 
   return (
     <div className="max-w-4xl">
+      {can(user, "settings", "edit") ? null : <ViewOnlyNote what="these settings" />}
+      <Editable when={can(user, "settings", "edit")}>
       <PageHeader title="Sales settings" description="The pipeline's stages, the public enquiry form and the extra fields your team fills in." />
 
       <section className="mb-12" aria-labelledby="settings-stages">
@@ -78,7 +81,7 @@ export default async function SalesSettingsPage() {
         </h2>
         <p className="hint mb-3 max-w-[70ch]">
           A page anyone can open, with no sign-in, that asks for a name, email, phone, company and message. Each
-          submission becomes a new lead and everyone with Sales access is notified. It is limited to a few
+          submission becomes a new lead and everyone whose role covers leads is notified. It is limited to a few
           submissions per sender, so it cannot be used to flood the inbox.
         </p>
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line-strong p-4">
@@ -147,6 +150,7 @@ export default async function SalesSettingsPage() {
           <CustomFieldForm />
         </div>
       </section>
+      </Editable>
     </div>
   );
 }

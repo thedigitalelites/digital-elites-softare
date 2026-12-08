@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { ActivityTimeline, Tabs } from "@/components/sales-ui";
-import { EmptyState, PageHeader } from "@/components/ui";
-import { isAdmin } from "@/lib/access";
-import { requireSales } from "@/lib/auth";
+import { Editable, EmptyState, PageHeader } from "@/components/ui";
+import { can } from "@/lib/access";
+import { requireAnyCan } from "@/lib/auth";
 import { listFollowUps } from "@/lib/sales-data";
 import { one, type SearchParams } from "@/lib/urls";
 import { getToday } from "@/lib/workspace";
@@ -10,10 +10,10 @@ import { getToday } from "@/lib/workspace";
 export const metadata: Metadata = { title: "Follow-ups" };
 
 export default async function FollowUpsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const user = await requireSales();
+  const user = await requireAnyCan([["contacts"], ["deals"]]);
   const everyone = one((await searchParams).who) === "all";
   const [items, { today }] = await Promise.all([listFollowUps(user, everyone ? {} : { ownerId: user.id }), getToday()]);
-  const viewer = { id: user.id, admin: isAdmin(user.role) };
+  const viewer = { id: user.id, admin: can(user, "contacts", "delete") || can(user, "deals", "delete") };
   const groups = [
     { title: "Overdue", items: items.filter((a) => a.dueDate! < today) },
     { title: "Today", items: items.filter((a) => a.dueDate === today) },
@@ -22,6 +22,7 @@ export default async function FollowUpsPage({ searchParams }: { searchParams: Pr
 
   return (
     <div className="max-w-3xl">
+      <Editable when={can(user, "contacts", "edit") || can(user, "deals", "edit")}>
       <PageHeader
         title="Follow-ups"
         description="Calls, emails, meetings and to-dos that were given a date and are not done yet. Tick one when it is done."
@@ -47,6 +48,7 @@ export default async function FollowUpsPage({ searchParams }: { searchParams: Pr
           </section>
         ))
       )}
+      </Editable>
     </div>
   );
 }

@@ -9,15 +9,18 @@ import {
   Contact,
   FileText,
   FolderKanban,
+  HardDrive,
   House,
   IdCard,
   Inbox,
   Kanban,
   Landmark,
   ListTodo,
+  Mail,
   ReceiptText,
   ScrollText,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Square,
   TreePalm,
@@ -42,25 +45,33 @@ type NavItem = {
   also?: string[];
 };
 
-const MAIN: NavItem[] = [
-  { href: "/", label: "Home", icon: House, exact: true },
-  { href: "/my-tasks", label: "My tasks", icon: ListTodo },
-  { href: "/projects", label: "Projects", icon: FolderKanban },
-  { href: "/clients", label: "Clients", icon: Building2 },
-  { href: "/timesheet", label: "Timesheet", icon: Clock },
-  { href: "/inbox", label: "Inbox", icon: Inbox },
-];
+/** What the signed-in person's role opens. Worked out on the server and passed in. */
+export type NavAccess = {
+  projects: boolean;
+  clients: boolean;
+  deals: boolean;
+  contacts: boolean;
+  quotes: boolean;
+  invoices: boolean;
+  financeReports: boolean;
+  settings: boolean;
+  audit: boolean;
+};
 
-const SALES: NavItem[] = [
-  { href: "/sales", label: "Pipeline", icon: Kanban, exact: true, also: ["/sales/deals"] },
-  { href: "/sales/leads", label: "Leads", icon: UserPlus },
-  { href: "/sales/contacts", label: "Contacts", icon: Contact },
-  { href: "/sales/follow-ups", label: "Follow-ups", icon: CalendarCheck },
-  { href: "/sales/reports", label: "Reports", icon: ChartColumn },
-];
-
-const QUOTES: NavItem = { href: "/quotes", label: "Quotes", icon: FileText };
+const HOME: NavItem = { href: "/", label: "Home", icon: House, exact: true };
+const MY_TASKS: NavItem = { href: "/my-tasks", label: "My tasks", icon: ListTodo };
+const PROJECTS: NavItem = { href: "/projects", label: "Projects", icon: FolderKanban };
+const CLIENTS: NavItem = { href: "/clients", label: "Clients", icon: Building2 };
+const TIMESHEET: NavItem = { href: "/timesheet", label: "Timesheet", icon: Clock };
+const INBOX: NavItem = { href: "/inbox", label: "Inbox", icon: Inbox };
 const EXPENSES: NavItem = { href: "/expenses", label: "Expenses", icon: Wallet };
+
+const PIPELINE: NavItem = { href: "/sales", label: "Pipeline", icon: Kanban, exact: true, also: ["/sales/deals"] };
+const LEADS: NavItem = { href: "/sales/leads", label: "Leads", icon: UserPlus };
+const QUOTES: NavItem = { href: "/quotes", label: "Quotes", icon: FileText };
+const CONTACTS: NavItem = { href: "/sales/contacts", label: "Contacts", icon: Contact };
+const FOLLOW_UPS: NavItem = { href: "/sales/follow-ups", label: "Follow-ups", icon: CalendarCheck };
+const SALES_REPORTS: NavItem = { href: "/sales/reports", label: "Reports", icon: ChartColumn };
 
 /** For everyone on the team: the directory, their own leave and their own attendance. */
 const PEOPLE: NavItem[] = [
@@ -69,32 +80,36 @@ const PEOPLE: NavItem[] = [
   { href: "/attendance", label: "Attendance", icon: CalendarClock },
 ];
 
-const FINANCE: NavItem[] = [
-  { href: "/finance", label: "Invoices", icon: ReceiptText, exact: true, also: ["/finance/invoices"] },
-  { href: "/finance/reports", label: "Reports", icon: ChartColumn },
-];
+const INVOICES: NavItem = { href: "/finance", label: "Invoices", icon: ReceiptText, exact: true, also: ["/finance/invoices"] };
+const FINANCE_REPORTS: NavItem = { href: "/finance/reports", label: "Reports", icon: ChartColumn };
 
-const ADMIN: NavItem[] = [
+const SETTINGS_PAGES: NavItem[] = [
   { href: "/admin/team", label: "Team", icon: Users },
+  { href: "/admin/roles", label: "Roles", icon: ShieldCheck },
   { href: "/admin/sales", label: "Sales settings", icon: SlidersHorizontal },
   { href: "/admin/finance", label: "Finance settings", icon: Landmark },
   { href: "/admin/people", label: "People settings", icon: UserCog },
-  { href: "/admin/audit", label: "Audit log", icon: ScrollText },
-  { href: "/admin/settings", label: "Settings", icon: Settings },
+  { href: "/admin/email", label: "Email", icon: Mail },
+  { href: "/admin/system", label: "Files and backups", icon: HardDrive },
 ];
+const AUDIT: NavItem = { href: "/admin/audit", label: "Audit log", icon: ScrollText };
+const SETTINGS: NavItem = { href: "/admin/settings", label: "Settings", icon: Settings };
 
+const only = (items: (NavItem | false)[]): NavItem[] => items.filter((item): item is NavItem => item !== false);
 
 /**
- * The sections a person sees. Quotes sit with Sales for people who sell, and
- * with Finance for people who only bill. Expenses are for everyone on the team.
+ * The sections a person sees, from what their role opens. Quotes sit with
+ * Sales for people who sell, and with Finance for people who only bill.
+ * Expenses, the inbox and the People pages are for everyone on the team.
  */
-function sections(access: { sales: boolean; finance: boolean; admin: boolean }) {
+function sections(a: NavAccess) {
+  const sells = a.deals || a.contacts;
   return {
-    main: [...MAIN, EXPENSES],
+    main: only([HOME, a.projects && MY_TASKS, a.projects && PROJECTS, a.clients && CLIENTS, a.projects && TIMESHEET, INBOX, EXPENSES]),
     people: PEOPLE,
-    sales: access.sales ? [...SALES.slice(0, 2), QUOTES, ...SALES.slice(2)] : [],
-    finance: access.finance ? [FINANCE[0], ...(access.sales ? [] : [QUOTES]), ...FINANCE.slice(1)] : [],
-    admin: access.admin ? ADMIN : [],
+    sales: only([a.deals && PIPELINE, a.contacts && LEADS, sells && a.quotes && QUOTES, a.contacts && CONTACTS, sells && FOLLOW_UPS, a.deals && SALES_REPORTS]),
+    finance: only([a.invoices && INVOICES, !sells && a.quotes && QUOTES, a.financeReports && FINANCE_REPORTS]),
+    admin: only([...(a.settings ? SETTINGS_PAGES : []), a.audit && AUDIT, a.settings && SETTINGS]),
   };
 }
 
@@ -128,22 +143,18 @@ function NavLink({ item, active, badge }: { item: NavItem; active: boolean; badg
 }
 
 /**
- * Sidebar navigation. `sales`, `finance` and `admin` add those sections. The
- * badges count unread inbox items, new leads, expenses waiting for a decision,
- * and leave requests the reader can approve.
+ * Sidebar navigation, built from what the person's role opens. The badges count
+ * unread inbox items, new leads, expenses waiting for a decision, and leave
+ * requests the reader can approve.
  */
 export function SideNav({
-  admin,
-  sales,
-  finance,
+  access,
   unread,
   newLeads,
   pendingExpenses,
   leaveToDecide,
 }: {
-  admin: boolean;
-  sales: boolean;
-  finance: boolean;
+  access: NavAccess;
   unread: number;
   newLeads: number;
   pendingExpenses: number;
@@ -151,7 +162,7 @@ export function SideNav({
 }) {
   const pathname = usePathname();
   const isActive = (item: NavItem) => isCurrent(item, pathname);
-  const nav = sections({ sales, finance, admin });
+  const nav = sections(access);
 
   return (
     <nav aria-label="Main" className="flex flex-col gap-6">
@@ -173,7 +184,7 @@ export function SideNav({
           ))}
         </div>
       </div>
-      {sales ? (
+      {nav.sales.length > 0 ? (
         <div>
           <p className="mb-1 px-2.5 text-[0.86rem] font-semibold text-muted">Sales</p>
           <div className="flex flex-col gap-0.5">
@@ -188,7 +199,7 @@ export function SideNav({
           </div>
         </div>
       ) : null}
-      {finance ? (
+      {nav.finance.length > 0 ? (
         <div>
           <p className="mb-1 px-2.5 text-[0.86rem] font-semibold text-muted">Finance</p>
           <div className="flex flex-col gap-0.5">
@@ -198,11 +209,11 @@ export function SideNav({
           </div>
         </div>
       ) : null}
-      {admin ? (
+      {nav.admin.length > 0 ? (
         <div>
           <p className="mb-1 px-2.5 text-[0.86rem] font-semibold text-muted">Admin</p>
           <div className="flex flex-col gap-0.5">
-            {ADMIN.map((item) => (
+            {nav.admin.map((item) => (
               <NavLink key={item.href} item={item} active={isActive(item)} />
             ))}
           </div>
@@ -213,9 +224,9 @@ export function SideNav({
 }
 
 /** The same destinations as a horizontal strip, for narrow screens where the sidebar is hidden. */
-export function MobileNav({ admin, sales, finance }: { admin: boolean; sales: boolean; finance: boolean }) {
+export function MobileNav({ access }: { access: NavAccess }) {
   const pathname = usePathname();
-  const nav = sections({ sales, finance, admin });
+  const nav = sections(access);
   const items = [...nav.main, ...nav.people, ...nav.sales, ...nav.finance, ...nav.admin];
   return (
     <nav aria-label="Main" className="flex gap-1 overflow-x-auto border-b border-line px-3 py-2 md:hidden print:hidden">

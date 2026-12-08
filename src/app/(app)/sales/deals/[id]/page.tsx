@@ -7,8 +7,9 @@ import { QuoteStatusPill } from "@/components/finance-ui";
 import { ActionButton, ConfirmButton } from "@/components/forms";
 import { ActivityForm, DealForm, LoseDealForm, StageSteps, WinDealForm } from "@/components/sales-forms";
 import { ActivityTimeline, DealStatusPill, Stat, StatRow } from "@/components/sales-ui";
-import { isAdmin } from "@/lib/access";
-import { requireSales } from "@/lib/auth";
+import { Editable, ViewOnlyNote } from "@/components/ui";
+import { can } from "@/lib/access";
+import { requireCan } from "@/lib/auth";
 import { documentNumber } from "@/lib/finance";
 import { listQuotes } from "@/lib/finance-data";
 import { formatDate, isOverdue } from "@/lib/format";
@@ -25,11 +26,12 @@ import {
 } from "@/lib/sales-data";
 import { isUuid } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { Attachments } from "@/components/attachments";
 
 export const metadata: Metadata = { title: "Deal" };
 
 export default async function DealPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requireSales();
+  const user = await requireCan("deals");
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const deal = await getDeal(user, id);
@@ -42,12 +44,14 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
     listSalesPeople(user),
     listCustomFields(user, { entity: "deal" }),
     listActivities(user, { dealId: id }),
-    listQuotes(user, { dealId: id }),
+    can(user, "quotes") ? listQuotes(user, { dealId: id }) : [],
     getWorkspace(),
     getToday(),
   ]);
   const currency = ws?.currency ?? "USD";
   const open = deal.status === "open";
+  const canEdit = can(user, "deals", "edit");
+  const canDeleteLogged = can(user, "deals", "delete") || can(user, "contacts", "delete");
   const closedOn = deal.closedAt ? formatDate(deal.closedAt.toISOString().slice(0, 10), today) : null;
   // Offer the deal's own company first in the contact list, then everyone else.
   const orderedContacts = [...contacts].sort(
@@ -94,11 +98,14 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
         </p>
       </header>
 
+      {canEdit ? null : <ViewOnlyNote what="this deal" />}
       <StatRow>
-        <Stat value={formatMoney(deal.amount, currency)} label="deal value" />
+        {deal.amount !== null ? <Stat value={formatMoney(deal.amount, currency)} label="deal value" /> : null}
         {open ? (
           <>
-            <Stat value={formatMoney(weighted(deal.amount, deal.probability), currency)} label={`weighted at ${deal.probability}%`} />
+            {deal.amount !== null ? (
+              <Stat value={formatMoney(weighted(deal.amount, deal.probability), currency)} label={`weighted at ${deal.probability}%`} />
+            ) : null}
             <Stat
               value={deal.expectedCloseDate ? formatDate(deal.expectedCloseDate, today) : "Not set"}
               label="expected close"
@@ -111,6 +118,7 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
         <Stat value={deal.ownerName ?? "Nobody"} label="owner" />
       </StatRow>
 
+      <Editable when={canEdit}>
       {open ? (
         <section className="mb-8" aria-labelledby="deal-stage">
           <h2 id="deal-stage" className="section-title mb-2">
@@ -159,7 +167,9 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
           </div>
         </section>
       )}
+      </Editable>
 
+      {can(user, "quotes") ? (
       <section className="mb-8" aria-labelledby="deal-quotes">
         <h2 id="deal-quotes" className="section-title mb-2">
           Quotes
@@ -178,6 +188,7 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
             ))}
           </ul>
         ) : null}
+        {can(user, "quotes", "create") ? (
         <details className="rounded-xl border border-line-strong">
           <summary className="cursor-pointer px-4 py-3 font-bold text-ink">New quote for this deal</summary>
           <div className="max-w-2xl border-t border-line px-4 py-4">
@@ -185,6 +196,15 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
             <NewQuoteForm companies={companies} defaultClientId={deal.clientId} defaultTitle={deal.title} dealId={deal.id} />
           </div>
         </details>
+        ) : null}
+      </section>
+      ) : null}
+
+      <section className="mb-8 max-w-3xl" aria-labelledby="deal-files">
+        <h2 id="deal-files" className="section-title mb-2">
+          Files
+        </h2>
+        <Attachments user={user} entity="deal" entityId={deal.id} />
       </section>
 
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
@@ -192,6 +212,7 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
           <h2 id="deal-details" className="section-title mb-3">
             Details
           </h2>
+          <Editable when={canEdit}>
           <DealForm
             key={`${deal.clientId}-${deal.status}`}
             deal={{
@@ -215,7 +236,8 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
             defs={defs}
             currency={currency}
           />
-          {isAdmin(user.role) ? (
+          </Editable>
+          {can(user, "deals", "delete") ? (
             <div className="mt-10 rounded-xl border border-line-strong p-4">
               <h3 className="font-bold text-ink">Delete deal</h3>
               <p className="hint mb-3">Removes the deal and everything logged on it. This cannot be undone.</p>
@@ -228,13 +250,15 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
           <h2 id="deal-activity" className="section-title mb-3">
             Activity
           </h2>
-          <div className="mb-5 rounded-xl border border-line-strong p-4">
-            <ActivityForm targetType="deal" targetId={deal.id} people={people} me={user.id} />
-          </div>
+          {canEdit ? (
+            <div className="mb-5 rounded-xl border border-line-strong p-4">
+              <ActivityForm targetType="deal" targetId={deal.id} people={people} me={user.id} />
+            </div>
+          ) : null}
           <ActivityTimeline
             items={activity}
             today={today}
-            viewer={{ id: user.id, admin: isAdmin(user.role) }}
+            viewer={{ id: user.id, admin: canDeleteLogged }}
             empty="Nothing logged yet. Log the first call or plan a follow-up above."
           />
         </section>

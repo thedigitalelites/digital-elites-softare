@@ -184,6 +184,8 @@ export function DealTable({
   today: string;
   showCompany?: boolean;
 }) {
+  // Values arrive as null for roles that may not see money on deals; the column is then left out.
+  const money = deals.some((d) => d.amount !== null);
   return (
     <div className="overflow-x-auto">
       <table className="table min-w-[44rem]">
@@ -192,7 +194,7 @@ export function DealTable({
             <th>Deal</th>
             {showCompany ? <th>Company</th> : null}
             <th>Stage</th>
-            <th className="text-right">Value</th>
+            {money ? <th className="text-right">Value</th> : null}
             <th>Close</th>
             <th>Owner</th>
           </tr>
@@ -230,7 +232,7 @@ export function DealTable({
                     d.stageName
                   )}
                 </td>
-                <td className="tabular text-right font-semibold text-ink">{formatMoney(d.amount, currency)}</td>
+                {money ? <td className="tabular text-right font-semibold text-ink">{d.amount !== null ? formatMoney(d.amount, currency) : ""}</td> : null}
                 <td className={`tabular ${!closed && isOverdue(closeDate, today, false) ? "font-semibold text-danger" : ""}`}>
                   {closeDate ? formatDate(closeDate, today) : <span className="text-faint">Not set</span>}
                 </td>

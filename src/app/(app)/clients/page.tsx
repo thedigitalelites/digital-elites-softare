@@ -4,19 +4,19 @@ import { ClientForm } from "@/components/project-forms";
 import { ProspectForm } from "@/components/sales-forms";
 import { Tabs } from "@/components/sales-ui";
 import { EmptyState, PageHeader } from "@/components/ui";
-import { canUseSales } from "@/lib/access";
-import { requireStaff } from "@/lib/auth";
+import { can, seesProspects } from "@/lib/access";
+import { requireCan } from "@/lib/auth";
 import { listClients } from "@/lib/data";
 import { one, type SearchParams } from "@/lib/urls";
 
 export const metadata: Metadata = { title: "Clients" };
 
 export default async function ClientsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const user = await requireStaff();
+  const user = await requireCan("clients");
   const sp = await searchParams;
   const showArchived = one(sp.archived) === "1";
-  const sales = canUseSales(user);
-  // Prospects belong to Sales. Without access the page only ever lists clients.
+  const sales = seesProspects(user);
+  // Prospects belong to the pipeline. Without a view of deals the page only ever lists clients.
   const prospects = sales && one(sp.show) === "prospects";
   const clients = await listClients({ includeArchived: showArchived, lifecycle: prospects ? "prospect" : "client" });
   const base = prospects ? "/clients?show=prospects" : "/clients";
@@ -45,10 +45,12 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
         />
       ) : null}
 
-      <details className="mb-6 rounded-xl border border-line-strong" open={clients.length === 0}>
-        <summary className="cursor-pointer px-4 py-3 font-bold text-ink">{prospects ? "Add a prospect" : "Add a client"}</summary>
-        <div className="max-w-2xl border-t border-line px-4 py-4">{prospects ? <ProspectForm /> : <ClientForm />}</div>
-      </details>
+      {can(user, prospects ? "contacts" : "clients", "create") ? (
+        <details className="mb-6 rounded-xl border border-line-strong" open={clients.length === 0}>
+          <summary className="cursor-pointer px-4 py-3 font-bold text-ink">{prospects ? "Add a prospect" : "Add a client"}</summary>
+          <div className="max-w-2xl border-t border-line px-4 py-4">{prospects ? <ProspectForm /> : <ClientForm />}</div>
+        </details>
+      ) : null}
 
       {clients.length === 0 ? (
         <EmptyState title={prospects ? "No prospects yet" : "No clients yet"}>

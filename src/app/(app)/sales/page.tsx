@@ -6,7 +6,8 @@ import { PipelineBoard } from "@/components/pipeline";
 import { DealCreateForm } from "@/components/sales-forms";
 import { DealTable, Stat, StatRow, Tabs } from "@/components/sales-ui";
 import { EmptyState, PageHeader } from "@/components/ui";
-import { requireSales } from "@/lib/auth";
+import { can, seesMoney } from "@/lib/access";
+import { requireCan } from "@/lib/auth";
 import { formatMoney, weighted } from "@/lib/money";
 import { listCompanyOptions, listCustomFields, listDeals, listSalesPeople, listStages } from "@/lib/sales-data";
 import { isUuid, one, type SearchParams } from "@/lib/urls";
@@ -28,7 +29,7 @@ function href(current: Query, change: Partial<Query>): string {
 }
 
 export default async function PipelinePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const user = await requireSales();
+  const user = await requireCan("deals");
   const sp = await searchParams;
   const statusParam = one(sp.status);
   const ownerParam = one(sp.owner);
@@ -49,8 +50,9 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
     getToday(),
   ]);
   const currency = ws?.currency ?? "USD";
-  const total = deals.reduce((sum, d) => sum + d.amount, 0);
-  const forecast = deals.reduce((sum, d) => sum + weighted(d.amount, d.probability), 0);
+  const money = seesMoney(user, "deals");
+  const total = deals.reduce((sum, d) => sum + (d.amount ?? 0), 0);
+  const forecast = deals.reduce((sum, d) => sum + weighted(d.amount ?? 0, d.probability), 0);
   const filtered = Boolean(query.owner || query.q);
   const noNextStep = deals.filter((d) => !d.nextDue).length;
 
@@ -60,10 +62,12 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
         title="Pipeline"
         description="Every open deal by stage. Drag a card to move it, or open it to log calls, plan follow-ups and close it."
       >
-        <a href="/sales/export/deals" className="btn btn-ghost" download>
-          <Download size={15} aria-hidden />
-          Export CSV
-        </a>
+        {can(user, "deals", "export") ? (
+          <a href="/sales/export/deals" className="btn btn-ghost" download>
+            <Download size={15} aria-hidden />
+            Export CSV
+          </a>
+        ) : null}
       </PageHeader>
 
       <Tabs
@@ -77,14 +81,14 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
       {query.status === "open" ? (
         <StatRow>
           <Stat value={deals.length} label={deals.length === 1 ? "open deal" : "open deals"} />
-          <Stat value={formatMoney(total, currency)} label="total value" />
-          <Stat value={formatMoney(forecast, currency)} label="weighted forecast" />
+          {money ? <Stat value={formatMoney(total, currency)} label="total value" /> : null}
+          {money ? <Stat value={formatMoney(forecast, currency)} label="weighted forecast" /> : null}
           <Stat value={noNextStep} label="with no next step" tone={noNextStep > 0 ? "danger" : undefined} />
         </StatRow>
       ) : (
         <StatRow>
           <Stat value={deals.length} label={`${query.status} ${deals.length === 1 ? "deal" : "deals"}`} />
-          <Stat value={formatMoney(total, currency)} label="total value" />
+          {money ? <Stat value={formatMoney(total, currency)} label="total value" /> : null}
         </StatRow>
       )}
 
@@ -138,7 +142,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
         ) : null}
       </div>
 
-      {query.status === "open" ? (
+      {query.status === "open" && can(user, "deals", "create") ? (
         <details className="mb-5 rounded-xl border border-line-strong" open={deals.length === 0 && !filtered}>
           <summary className="cursor-pointer px-4 py-3 font-bold text-ink">New deal</summary>
           <div className="max-w-2xl border-t border-line px-4 py-4">
@@ -173,6 +177,8 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
           }))}
           currency={currency}
           today={today}
+          money={money}
+          canMove={can(user, "deals", "edit")}
         />
       ) : (
         <DealTable deals={deals} currency={currency} today={today} />

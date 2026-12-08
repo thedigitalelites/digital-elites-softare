@@ -13,7 +13,8 @@ export type PipelineDeal = {
   id: string;
   number: number;
   title: string;
-  amount: number;
+  /** Null when the viewer's role may not see deal values. */
+  amount: number | null;
   stageId: string;
   position: number;
   expectedCloseDate: string | null;
@@ -39,11 +40,17 @@ export function PipelineBoard({
   deals,
   currency,
   today,
+  money,
+  canMove,
 }: {
   stages: Stage[];
   deals: PipelineDeal[];
   currency: string;
   today: string;
+  /** False when the viewer's role may not see deal values: totals and card values are left out. */
+  money: boolean;
+  /** False when the viewer's role may not edit deals: cards cannot be dragged. */
+  canMove: boolean;
 }) {
   const [optimistic, applyMove] = useOptimistic(deals, (state: PipelineDeal[], move: Move) =>
     state.map((d) => (d.id === move.id ? { ...d, stageId: move.stageId, position: move.position } : d)),
@@ -90,7 +97,7 @@ export function PipelineBoard({
       <div className="flex gap-3 overflow-x-auto pb-4">
         {stages.map((stage) => {
           const column = optimistic.filter((d) => d.stageId === stage.id).sort(byPosition);
-          const total = column.reduce((sum, d) => sum + d.amount, 0);
+          const total = column.reduce((sum, d) => sum + (d.amount ?? 0), 0);
           return (
             <section
               key={stage.id}
@@ -113,12 +120,14 @@ export function PipelineBoard({
                   <span className="truncate">{stage.name}</span>
                   <span className="tabular ml-auto font-semibold text-muted">{column.length}</span>
                 </h3>
-                <p className="tabular mt-0.5 text-[0.9rem] text-muted">
-                  {formatMoney(total, currency)}
-                  <span title={`${stage.probability}% chance of winning at this stage`}>
-                    , {formatMoney(weighted(total, stage.probability), currency)} weighted
-                  </span>
-                </p>
+                {money ? (
+                  <p className="tabular mt-0.5 text-[0.9rem] text-muted">
+                    {formatMoney(total, currency)}
+                    <span title={`${stage.probability}% chance of winning at this stage`}>
+                      , {formatMoney(weighted(total, stage.probability), currency)} weighted
+                    </span>
+                  </p>
+                ) : null}
               </header>
               <ul className="flex min-h-16 flex-1 flex-col gap-2">
                 {column.map((deal) => {
@@ -136,7 +145,7 @@ export function PipelineBoard({
                     >
                       <Link
                         href={`/sales/deals/${deal.id}`}
-                        draggable
+                        draggable={canMove}
                         onDragStart={(e) => {
                           e.dataTransfer.effectAllowed = "move";
                           e.dataTransfer.setData("text/plain", deal.id);
@@ -152,7 +161,7 @@ export function PipelineBoard({
                       >
                         <span className="flex items-baseline justify-between gap-2">
                           <span className="tabular text-[0.84rem] font-semibold text-muted">{dealRef(deal.number)}</span>
-                          <span className="tabular font-bold text-ink">{formatMoney(deal.amount, currency)}</span>
+                          {deal.amount !== null ? <span className="tabular font-bold text-ink">{formatMoney(deal.amount, currency)}</span> : null}
                         </span>
                         <span className="mt-0.5 block font-semibold leading-snug text-ink">{deal.title}</span>
                         {deal.clientName ? <span className="block truncate text-body">{deal.clientName}</span> : null}

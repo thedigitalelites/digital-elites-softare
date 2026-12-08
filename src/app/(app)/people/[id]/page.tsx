@@ -11,7 +11,8 @@ import {
   StartChecklistForm,
 } from "@/components/people-forms";
 import { Stat, StatRow } from "@/components/sales-ui";
-import { Avatar } from "@/components/ui";
+import { Avatar, Editable } from "@/components/ui";
+import { can } from "@/lib/access";
 import { requireStaff } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
@@ -26,6 +27,8 @@ import {
 } from "@/lib/people-data";
 import { isUuid } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { Attachments } from "@/components/attachments";
+import { EmailHistory } from "@/components/email-history";
 
 export const metadata: Metadata = { title: "Employee record" };
 
@@ -36,15 +39,17 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
   const [found, { today }, ws] = await Promise.all([getEmployee(user, id), getToday(), getWorkspace()]);
   if (!found) notFound();
   const { person, relationship } = found;
-  const inner = relationship.self || relationship.hr;
   const year = Number(today.slice(0, 4));
+  const editsRecords = can(user, "employees", "edit");
+  const editsPay = can(user, "pay", "edit");
 
-  // Leave balances are for the person, HR and their manager. Checklists and pay are for the person and HR only.
+  // Leave balances are for the person, their manager and roles that see everyone's leave. Checklists are
+  // for the person and HR. Pay is for the person and roles that see pay, which need not include HR.
   const [balances, lists, pay, templates, staff] = await Promise.all([
-    inner || relationship.manager ? getLeaveBalances(id, year) : null,
-    inner ? listChecklists(user, id) : null,
-    inner ? listCompensation(user, id) : null,
-    relationship.hr ? listChecklistTemplates() : [],
+    relationship.self || relationship.manager || relationship.leave ? getLeaveBalances(id, year) : null,
+    relationship.self || relationship.hr ? listChecklists(user, id) : null,
+    relationship.self || relationship.pay ? listCompensation(user, id) : null,
+    editsRecords ? listChecklistTemplates() : [],
     relationship.hr ? listStaffOptions(user) : [],
   ]);
   const currency = ws?.currency ?? "USD";
@@ -131,6 +136,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
           <h2 id="emp-employment" className="section-title mb-3">
             Employment
           </h2>
+          <Editable when={editsRecords}>
           <EmploymentForm
             person={{
               id: person.id,
@@ -144,6 +150,18 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
             }}
             staff={staff}
           />
+          </Editable>
+        </section>
+      ) : null}
+
+      {relationship.hr ? (
+        <section className="mb-10 max-w-3xl" aria-labelledby="emp-files">
+          <h2 id="emp-files" className="section-title">
+            Files
+          </h2>
+          <p className="hint mb-2">Contracts, signed forms and similar documents. Only people whose role manages employee records can open these.</p>
+          <Attachments user={user} entity="employee" entityId={person.id} />
+          <EmailHistory userIds={[person.id]} title={`Email the suite sent to ${person.name}`} />
         </section>
       ) : null}
 
@@ -208,7 +226,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                   <span className="tabular text-muted">
                     {done} of {list.items.length} done
                   </span>
-                  {relationship.hr ? (
+                  {editsRecords ? (
                     <span className="ml-auto">
                       <ConfirmButton action={deleteChecklistAction.bind(null, list.id)} label="Delete" confirmLabel="Confirm delete" className="btn btn-ghost btn-sm text-danger" />
                     </span>
@@ -228,7 +246,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
               </div>
             );
           })}
-          {relationship.hr ? <StartChecklistForm userId={person.id} templates={templates} /> : null}
+          {editsRecords ? <StartChecklistForm userId={person.id} templates={templates} /> : null}
         </section>
       ) : null}
 
@@ -237,7 +255,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
           <h2 id="emp-pay" className="section-title">
             Pay
           </h2>
-          <p className="hint mb-2">Seen only by {relationship.self ? "you" : person.name} and by HR. Each record applies from its date until the next one.</p>
+          <p className="hint mb-2">Seen only by {relationship.self ? "you" : person.name} and by roles that include pay. Each record applies from its date until the next one.</p>
           {pay.length === 0 ? (
             <p className="mb-4 text-muted">No pay records yet.</p>
           ) : (
@@ -247,7 +265,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                   <th>From</th>
                   <th className="text-right">Pay</th>
                   <th>Note</th>
-                  {relationship.hr ? <th /> : null}
+                  {editsPay ? <th /> : null}
                 </tr>
               </thead>
               <tbody>
@@ -261,7 +279,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                       {formatMoney(p.amount, currency)} <span className="font-normal text-muted">{PAY_PERIOD_LABEL[p.period]}</span>
                     </td>
                     <td>{p.note || <span className="text-faint">None</span>}</td>
-                    {relationship.hr ? (
+                    {editsPay ? (
                       <td className="text-right">
                         <ConfirmButton action={deleteCompensationAction.bind(null, p.id)} label="Delete" confirmLabel="Confirm" className="btn btn-ghost btn-sm text-danger" />
                       </td>
@@ -271,7 +289,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
               </tbody>
             </table>
           )}
-          {relationship.hr ? (
+          {editsPay ? (
             <details className="max-w-3xl rounded-xl border border-line-strong">
               <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Add a pay record</summary>
               <div className="border-t border-line px-4 py-4">

@@ -5,19 +5,20 @@ import { deleteQuoteAction, quoteToInvoiceAction, setQuoteStatusAction } from "@
 import { PrintButton, QuoteForm } from "@/components/finance-forms";
 import { DocumentSheet, QuoteStatusPill, sheetFrom, sheetTo } from "@/components/finance-ui";
 import { ActionButton, ConfirmButton } from "@/components/forms";
-import { canUseFinance, canUseSales } from "@/lib/access";
-import { requireQuotes } from "@/lib/auth";
+import { can } from "@/lib/access";
+import { requireCan } from "@/lib/auth";
 import { documentNumber } from "@/lib/finance";
 import { getQuote, listBillableCompanies } from "@/lib/finance-data";
 import { formatDate } from "@/lib/format";
 import { dealRef } from "@/lib/sales";
 import { isUuid } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { Editable, ViewOnlyNote } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Quote" };
 
 export default async function QuotePage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requireQuotes();
+  const user = await requireCan("quotes");
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const [found, ws, { today }] = await Promise.all([getQuote(user, id), getWorkspace(), getToday()]);
@@ -26,7 +27,8 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
   const draft = quote.status === "draft";
   const companies = draft ? await listBillableCompanies(user) : [];
   const number = documentNumber(ws.quotePrefix, quote.number);
-  const finance = canUseFinance(user);
+  // Turning an accepted quote into an invoice needs permission to create invoices.
+  const finance = can(user, "invoices", "create");
 
   const sheet = (
     <DocumentSheet
@@ -54,6 +56,8 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
 
   return (
     <div className="max-w-5xl print:max-w-none">
+      {can(user, "quotes", "edit") ? null : <ViewOnlyNote what="this quote" />}
+      <Editable when={can(user, "quotes", "edit")}>
       <div className="print:hidden">
         <p className="mb-2">
           <Link href="/quotes" className="link">
@@ -71,7 +75,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
               <Link href={`/clients/${quote.clientId}`} className="link">
                 {quote.clientName}
               </Link>
-              {quote.dealId && quote.dealNumber !== null && canUseSales(user) ? (
+              {quote.dealId && quote.dealNumber !== null && can(user, "deals") ? (
                 <>
                   {". For the deal "}
                   <Link href={`/sales/deals/${quote.dealId}`} className="link">
@@ -127,7 +131,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
                 {quote.status === "accepted"
                   ? finance
                     ? "Accepted. Create the invoice when you are ready to bill."
-                    : "Accepted. Someone with Finance access can now create the invoice."
+                    : "Accepted. Someone whose role covers invoices can now create the invoice."
                   : "Declined."}
               </p>
               <div className="flex flex-wrap items-center gap-3">
@@ -161,6 +165,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
         ) : null}
       </div>
       {sheet}
+      </Editable>
     </div>
   );
 }

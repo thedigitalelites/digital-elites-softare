@@ -1,10 +1,12 @@
 import { Download } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { Stat, StatRow } from "@/components/sales-ui";
 import { PageHeader } from "@/components/ui";
 import type { EmploymentType } from "@/db/schema";
-import { requirePeople } from "@/lib/auth";
+import { can } from "@/lib/access";
+import { requireCan } from "@/lib/auth";
 import { formatMinutes } from "@/lib/format";
 import { EMPLOYMENT_LABEL, halfDaysText } from "@/lib/people";
 import { getPeopleReport, listWhoIsOff } from "@/lib/people-data";
@@ -13,7 +15,9 @@ import { getToday } from "@/lib/workspace";
 export const metadata: Metadata = { title: "People reports" };
 
 export default async function PeopleReportsPage() {
-  const user = await requirePeople();
+  const user = await requireCan("employees");
+  // The report also holds everyone's leave and attendance.
+  if (!can(user, "leave")) notFound();
   const { today } = await getToday();
   const [report, away] = await Promise.all([getPeopleReport(user, today), listWhoIsOff(user, today, 0)]);
 
@@ -25,14 +29,18 @@ export default async function PeopleReportsPage() {
         </Link>
       </p>
       <PageHeader title="People reports" description="Headcount, leave balances and attendance for the whole team.">
-        <a href="/people/export/employees" className="btn btn-ghost" download>
-          <Download size={15} aria-hidden />
-          Employees CSV
-        </a>
-        <a href="/people/export/leave" className="btn btn-ghost" download>
-          <Download size={15} aria-hidden />
-          Leave CSV
-        </a>
+        {can(user, "employees", "export") ? (
+          <a href="/people/export/employees" className="btn btn-ghost" download>
+            <Download size={15} aria-hidden />
+            Employees CSV
+          </a>
+        ) : null}
+        {can(user, "leave", "export") ? (
+          <a href="/people/export/leave" className="btn btn-ghost" download>
+            <Download size={15} aria-hidden />
+            Leave CSV
+          </a>
+        ) : null}
       </PageHeader>
 
       <StatRow>

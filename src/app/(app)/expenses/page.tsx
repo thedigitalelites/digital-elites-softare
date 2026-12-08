@@ -5,7 +5,7 @@ import { ExpenseStatusPill } from "@/components/finance-ui";
 import { ConfirmButton } from "@/components/forms";
 import { Tabs } from "@/components/sales-ui";
 import { EmptyState, PageHeader } from "@/components/ui";
-import { canUseFinance } from "@/lib/access";
+import { can } from "@/lib/access";
 import { requireStaff } from "@/lib/auth";
 import { countPendingExpenses, listExpenses, listProjectOptions } from "@/lib/finance-data";
 import { formatDate } from "@/lib/format";
@@ -17,7 +17,7 @@ export const metadata: Metadata = { title: "Expenses" };
 
 export default async function ExpensesPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const user = await requireStaff();
-  const finance = canUseFinance(user);
+  const finance = can(user, "expenses");
   const param = one((await searchParams).show);
   // Everyone's expenses are for Finance. Anyone else only ever sees their own.
   const scope = finance && (param === "pending" || param === "all") ? param : "mine";
@@ -95,7 +95,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                       {e.decisionNote ? <span className="mt-0.5 block text-muted">{e.decisionNote}</span> : null}
                     </td>
                     <td className="text-right">
-                      {scope !== "mine" && e.status === "submitted" ? (
+                      {scope !== "mine" && e.status === "submitted" && can(user, "expenses", "approve") ? (
                         <ExpenseDecision id={e.id} who={e.userName} />
                       ) : e.status === "submitted" && e.userId === user.id ? (
                         <ConfirmButton

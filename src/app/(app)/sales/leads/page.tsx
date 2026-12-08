@@ -6,17 +6,18 @@ import { ImportForm, LeadForm } from "@/components/sales-forms";
 import { LeadStatusPill, Tabs } from "@/components/sales-ui";
 import { EmptyState, PageHeader } from "@/components/ui";
 import type { LeadStatus } from "@/db/schema";
-import { requireSales } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { LEAD_STATUSES, LEAD_STATUS_LABEL } from "@/lib/sales";
 import { countLeadsByStatus, listCustomFields, listLeads, listSalesPeople } from "@/lib/sales-data";
 import { one, type SearchParams } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { can } from "@/lib/access";
 
 export const metadata: Metadata = { title: "Leads" };
 
 export default async function LeadsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const user = await requireSales();
+  const user = await requireCan("contacts");
   const param = one((await searchParams).status);
   const status: LeadStatus | "open" = LEAD_STATUSES.includes(param as LeadStatus) ? (param as LeadStatus) : "open";
 
@@ -37,10 +38,12 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         title="Leads"
         description="Enquiries that are not deals yet. Qualify each one, then convert it to a deal or disqualify it with a reason."
       >
-        <a href="/sales/export/leads" className="btn btn-ghost" download>
-          <Download size={15} aria-hidden />
-          Export CSV
-        </a>
+        {can(user, "contacts", "export") ? (
+          <a href="/sales/export/leads" className="btn btn-ghost" download>
+            <Download size={15} aria-hidden />
+            Export CSV
+          </a>
+        ) : null}
       </PageHeader>
 
       <Tabs
@@ -55,20 +58,22 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         ]}
       />
 
-      <div className="mb-5 grid items-start gap-3 lg:grid-cols-2">
-        <details className="rounded-xl border border-line-strong">
-          <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Add a lead</summary>
-          <div className="border-t border-line px-4 py-4">
-            <LeadForm people={people} defs={defs} />
-          </div>
-        </details>
-        <details className="rounded-xl border border-line-strong">
-          <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Import from a spreadsheet</summary>
-          <div className="border-t border-line px-4 py-4">
-            <ImportForm action={importLeadsAction} noun="leads" columns="Name, Email, Phone, Company, Source, Message" />
-          </div>
-        </details>
-      </div>
+      {can(user, "contacts", "create") ? (
+        <div className="mb-5 grid items-start gap-3 lg:grid-cols-2">
+          <details className="rounded-xl border border-line-strong">
+            <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Add a lead</summary>
+            <div className="border-t border-line px-4 py-4">
+              <LeadForm people={people} defs={defs} />
+            </div>
+          </details>
+          <details className="rounded-xl border border-line-strong">
+            <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Import from a spreadsheet</summary>
+            <div className="border-t border-line px-4 py-4">
+              <ImportForm action={importLeadsAction} noun="leads" columns="Name, Email, Phone, Company, Source, Message" />
+            </div>
+          </details>
+        </div>
+      ) : null}
 
       {ws?.leadFormEnabled ? null : (
         <p className="mb-5 text-muted">

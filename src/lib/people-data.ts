@@ -21,16 +21,12 @@ import {
   leaveTypes,
   users,
 } from "@/db/schema";
-import { canUsePeople, isStaff } from "./access";
+import { assertCan, can, isStaff } from "./access";
 import type { SessionUser } from "./auth";
 import { addDays } from "./format";
 import { leaveBalance } from "./people";
 
 const staffRoles = ["owner", "admin", "member"] as const;
-
-function assertPeople(user: SessionUser): void {
-  if (!canUsePeople(user)) throw new Error("People access is required.");
-}
 
 // Directory and profiles -----------------------------------------------------
 
@@ -59,7 +55,11 @@ export async function listDirectory(user: SessionUser, opts: { includeInactive?:
     .orderBy(asc(users.name));
 }
 
-export type Relationship = { self: boolean; hr: boolean; manager: boolean };
+/**
+ * How the reader stands to the person: themselves, their manager, and what the
+ * reader's role opens for everyone (HR details, pay, leave).
+ */
+export type Relationship = { self: boolean; hr: boolean; manager: boolean; pay: boolean; leave: boolean };
 
 /**
  * One person's record, cut down to what the reader may see. `private` is
@@ -86,7 +86,7 @@ export async function getEmployee(user: SessionUser, id: string) {
     .limit(1);
   if (!row) return null;
   const r = row.record;
-  const relationship: Relationship = { self: user.id === id, hr: canUsePeople(user), manager: r?.managerId === user.id };
+  const relationship: Relationship = { self: user.id === id, hr: can(user, "employees"), manager: r?.managerId === user.id, pay: can(user, "pay"), leave: can(user, "leave") };
   const mayPrivate = relationship.self || relationship.hr;
   return {
     relationship,
@@ -196,8 +196,8 @@ export type LeaveRow = Awaited<ReturnType<typeof listLeave>>[number];
  */
 export async function listLeave(user: SessionUser, scope: "mine" | "decide" | "all", year: number, forUserId?: string) {
   if (!isStaff(user.role)) return [];
-  const hr = canUsePeople(user);
-  if (scope === "all") assertPeople(user);
+  const hr = can(user, "leave", "approve");
+  if (scope === "all") assertCan(user, "leave");
   const { decider, columns } = leaveSelect();
   const where =
     scope === "mine"
@@ -230,7 +230,7 @@ export async function countLeaveToDecide(user: SessionUser): Promise<number> {
     .where(
       and(
         eq(leaveRequests.status, "pending"),
-        canUsePeople(user) ? undefined : eq(employees.managerId, user.id),
+        can(user, "leave", "approve") ? undefined : eq(employees.managerId, user.id),
         user.role === "owner" ? undefined : ne(leaveRequests.userId, user.id),
       ),
     );
@@ -264,7 +264,7 @@ export async function getOpenAttendance(userId: string) {
 
 /** One person's check-ins for a month ("YYYY-MM"). Their own, or anyone's with People access. */
 export async function listAttendance(user: SessionUser, userId: string, month: string) {
-  if (userId !== user.id) assertPeople(user);
+  if (userId !== user.id) assertCan(user, "leave");
   return db
     .select({ id: attendance.id, workDate: attendance.workDate, checkIn: attendance.checkIn, checkOut: attendance.checkOut, edited: sql<boolean>`${attendance.editedBy} is not null` })
     .from(attendance)
@@ -274,7 +274,7 @@ export async function listAttendance(user: SessionUser, userId: string, month: s
 
 /** Days present and time worked per person for a month. People access only. Open check-ins count as zero until closed. */
 export async function getAttendanceSummary(user: SessionUser, month: string) {
-  assertPeople(user);
+  assertCan(user, "leave");
   return db
     .select({
       userId: users.id,
@@ -302,7 +302,7 @@ export async function listChecklistTemplates(opts: { includeArchived?: boolean }
 
 /** A person's checklists with their items. For the person and for People access. */
 export async function listChecklists(user: SessionUser, userId: string) {
-  if (userId !== user.id) assertPeople(user);
+  if (userId !== user.id) assertCan(user, "employees");
   const lists = await db.select().from(checklists).where(eq(checklists.userId, userId)).orderBy(desc(checklists.createdAt));
   if (lists.length === 0) return [];
   const items = await db
@@ -316,7 +316,7 @@ export async function listChecklists(user: SessionUser, userId: string) {
 
 /** Pay history, newest first. For the person themselves and for People access. */
 export async function listCompensation(user: SessionUser, userId: string) {
-  if (userId !== user.id) assertPeople(user);
+  if (userId !== user.id) assertCan(user, "pay");
   return db
     .select({ id: compensation.id, effectiveDate: compensation.effectiveDate, amount: compensation.amount, period: compensation.period, note: compensation.note })
     .from(compensation)
@@ -327,7 +327,8 @@ export async function listCompensation(user: SessionUser, userId: string) {
 // Reports --------------------------------------------------------------------
 
 export async function getPeopleReport(user: SessionUser, today: string) {
-  assertPeople(user);
+  assertCan(user, "employees");
+  assertCan(user, "leave");
   const year = Number(today.slice(0, 4));
   const [people, types, taken, summary] = await Promise.all([
     listDirectory(user),

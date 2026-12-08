@@ -42,3 +42,9 @@ next-env.d.ts
 
 # keep the example env file in the repository
 !.env.example
+
+# local drivers and walkthrough output
+/.files/
+/.backups/
+/.mail/
+/e2e/.out/

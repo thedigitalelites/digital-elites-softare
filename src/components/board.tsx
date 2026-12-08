@@ -26,6 +26,7 @@ export function Board({
   query,
   today,
   listId,
+  readOnly = false,
 }: {
   projectId: string;
   projectKey: string;
@@ -34,6 +35,8 @@ export function Board({
   query: ProjectQuery;
   today: string;
   listId: string | null;
+  /** True when the viewer's role may not edit tasks: cards cannot be dragged. */
+  readOnly?: boolean;
 }) {
   const [optimistic, applyMove] = useOptimistic(tasks, (state: TaskRow[], move: Move) =>
     state.map((t) => (t.id === move.id ? { ...t, statusId: move.statusId, position: move.position } : t)),
@@ -115,7 +118,7 @@ export function Board({
                     <Link
                       href={projectHref(projectId, query, { task: task.id })}
                       scroll={false}
-                      draggable
+                      draggable={!readOnly}
                       onDragStart={(e) => {
                         e.dataTransfer.effectAllowed = "move";
                         e.dataTransfer.setData("text/plain", task.id);

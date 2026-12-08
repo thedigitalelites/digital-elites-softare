@@ -2,7 +2,6 @@
 
 import { Check, Trash2 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
-import { setSalesAccessAction } from "@/actions/admin";
 import {
   addActivityAction,
   addCustomFieldAction,
@@ -184,7 +183,8 @@ export function CustomFieldInputs({ defs, values }: { defs: CustomFieldDef[]; va
 export type DealFormData = {
   id: string;
   title: string;
-  amount: number;
+  /** Null when the viewer's role may not see deal values; the field is then left out and the value is kept as it is. */
+  amount: number | null;
   stageId: string;
   status: "open" | "won" | "lost";
   expectedCloseDate: string | null;
@@ -278,9 +278,11 @@ export function DealForm({
         <Field label="Deal name" htmlFor={`${id}-title`} className="sm:col-span-2">
           <input id={`${id}-title`} name="title" required maxLength={160} className="input" defaultValue={deal.title} />
         </Field>
+        {deal.amount === null ? null : (
         <Field label={`Value (${currency})`} htmlFor={`${id}-amount`}>
           <input id={`${id}-amount`} name="amount" className="input tabular" inputMode="decimal" defaultValue={moneyInputValue(deal.amount)} />
         </Field>
+        )}
         <Field label="Expected close" htmlFor={`${id}-close`}>
           <input id={`${id}-close`} name="expectedCloseDate" type="date" className="input" defaultValue={deal.expectedCloseDate ?? ""} />
         </Field>
@@ -936,8 +938,4 @@ export function Switch({ on, label, action }: { on: boolean; label: string; acti
 
 export function LeadFormSwitch({ enabled }: { enabled: boolean }) {
   return <Switch on={enabled} label="Public enquiry form" action={setLeadFormEnabledAction} />;
-}
-
-export function SalesAccessSwitch({ userId, name, allowed }: { userId: string; name: string; allowed: boolean }) {
-  return <Switch on={allowed} label={`Sales access for ${name}`} action={setSalesAccessAction.bind(null, userId)} />;
 }

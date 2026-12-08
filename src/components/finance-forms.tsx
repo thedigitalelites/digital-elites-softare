@@ -2,7 +2,7 @@
 
 import { Plus, Printer, X } from "lucide-react";
 import { useId, useRef, useState } from "react";
-import { setCostRateAction, setFinanceAccessAction } from "@/actions/admin";
+import { setCostRateAction } from "@/actions/admin";
 import {
   createInvoiceAction,
   createInvoiceFromTimeAction,
@@ -26,7 +26,7 @@ import {
 } from "@/lib/finance";
 import { formatMoney, moneyInputValue, parseSignedMoney } from "@/lib/money";
 import { ActionForm } from "./forms";
-import { Field, Switch } from "./sales-forms";
+import { Field } from "./sales-forms";
 
 type Option = { id: string; name: string };
 type Company = Option & { lifecycle: "prospect" | "client" };
@@ -563,9 +563,6 @@ export function CostRateForm({ userId, name, rate }: { userId: string; name: str
   );
 }
 
-export function FinanceAccessSwitch({ userId, name, allowed }: { userId: string; name: string; allowed: boolean }) {
-  return <Switch on={allowed} label={`Finance access for ${name}`} action={setFinanceAccessAction.bind(null, userId)} />;
-}
 
 export function PrintButton() {
   return (

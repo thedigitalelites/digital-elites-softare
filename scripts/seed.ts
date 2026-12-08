@@ -40,6 +40,7 @@ import {
   pipelineStages,
   projects,
   quotes,
+  roles,
   statuses,
   taskAssignees,
   tasks,
@@ -75,9 +76,6 @@ const DAY = 86_400_000;
 async function seedSales(tx: Tx, ctx: { team: { id: string }[]; clientIds: string[]; today: string }) {
   const { team, clientIds, today } = ctx;
   const [owner, priya, tomas] = team;
-  // Tomas sells. Aisha does not, which shows that Sales is opt-in for members.
-  await tx.update(users).set({ salesAccess: true }).where(eq(users.id, tomas.id));
-
   const stages = await tx.select().from(pipelineStages).orderBy(asc(pipelineStages.position));
   const [service] = await tx
     .insert(customFields)
@@ -384,13 +382,22 @@ async function main() {
   await db.transaction(async (tx) => {
     await tx.insert(workspace).values({ id: 1, name: "The Digital Elites", timezone });
 
+    // The built-in roles are created by the migrations. Each demo person gets one.
+    const roleRows = await tx.select({ id: roles.id, key: roles.key }).from(roles);
+    const roleId = (key: string): string => {
+      const found = roleRows.find((r) => r.key === key);
+      if (!found) throw new Error(`The built-in role ${key} is missing. Run npm run db:migrate first.`);
+      return found.id;
+    };
+    const passwordSetAt = new Date();
+
     const team = await tx
       .insert(users)
       .values([
-        { name: "Demo Owner", email: "owner@example.com", role: "owner" as const, passwordHash },
-        { name: "Priya Raman", email: "priya@example.com", role: "admin" as const, passwordHash },
-        { name: "Tomas Lind", email: "tomas@example.com", role: "member" as const, passwordHash },
-        { name: "Aisha Bello", email: "aisha@example.com", role: "member" as const, passwordHash },
+        { name: "Demo Owner", email: "owner@example.com", role: "owner" as const, roleId: roleId("owner"), passwordHash, passwordSetAt },
+        { name: "Priya Raman", email: "priya@example.com", role: "admin" as const, roleId: roleId("admin"), passwordHash, passwordSetAt },
+        { name: "Tomas Lind", email: "tomas@example.com", role: "member" as const, roleId: roleId("sales_rep"), passwordHash, passwordSetAt },
+        { name: "Aisha Bello", email: "aisha@example.com", role: "member" as const, roleId: roleId("delivery_member"), passwordHash, passwordSetAt },
       ])
       .returning({ id: users.id, name: users.name });
 
@@ -424,8 +431,10 @@ async function main() {
       name: "Hannah Cole",
       email: "client@example.com",
       role: "client",
+      roleId: roleId("client_admin"),
       clientId: clientRows[0].id,
       passwordHash,
+      passwordSetAt,
     });
 
     const projectSeeds: {
@@ -623,10 +632,12 @@ async function main() {
   });
 
   console.log("Demo workspace created.");
-  console.log("  Owner:   owner@example.com");
-  console.log("  Admin:   priya@example.com");
-  console.log("  Members: tomas@example.com (has Sales access), aisha@example.com (does not)");
-  console.log("  Client:  client@example.com (portal user for Maple Dental Studio)");
+  console.log("  Owner:           owner@example.com");
+  console.log("  Admin:           priya@example.com");
+  console.log("  Sales rep:       tomas@example.com");
+  console.log("  Delivery member: aisha@example.com");
+  console.log("  Client admin:    client@example.com (portal user for Maple Dental Studio)");
+  console.log("  The owner and the admin are asked to set up two-factor sign-in the first time they sign in.");
   console.log(`  Password for all demo accounts: ${password}`);
   console.log("Use this data for exploring only. Start from an empty database for real work.");
 }

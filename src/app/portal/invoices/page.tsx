@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import Link from "next/link";
 import { InvoiceStatePill } from "@/components/finance-ui";
 import { EmptyState, PageHeader } from "@/components/ui";
@@ -8,11 +9,13 @@ import { listPortalInvoices } from "@/lib/finance-data";
 import { formatDate } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { clientCan } from "@/lib/access";
 
 export const metadata: Metadata = { title: "Invoices" };
 
 export default async function PortalInvoicesPage() {
   const user = await requireClientUser();
+  if (!clientCan(user, "invoices")) notFound();
   const [invoices, ws, { today }] = await Promise.all([listPortalInvoices(user), getWorkspace(), getToday()]);
   const currency = ws?.currency ?? "USD";
   const prefix = ws?.invoicePrefix ?? "INV-";

@@ -5,9 +5,9 @@ import Link from "next/link";
 import { deleteTimeEntryAction } from "@/actions/time";
 import { ConfirmButton } from "@/components/forms";
 import { LogTimeForm } from "@/components/task-controls";
-import { EmptyState, PageHeader } from "@/components/ui";
-import { isAdmin } from "@/lib/access";
-import { requireStaff } from "@/lib/auth";
+import { Editable, EmptyState, PageHeader } from "@/components/ui";
+import { can } from "@/lib/access";
+import { requireCan } from "@/lib/auth";
 import { getTimesheet, listProjects, listStaff } from "@/lib/data";
 import { addDays, formatDate, formatMinutes, formatWeekday, isIsoDate, startOfWeek, weekDates } from "@/lib/format";
 import { isUuid, one, taskHref, type SearchParams } from "@/lib/urls";
@@ -18,12 +18,14 @@ export const metadata: Metadata = { title: "Timesheet" };
 type Row = { key: string; label: string; sub: string; href: string; perDay: number[]; total: number };
 
 export default async function TimesheetPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const user = await requireStaff();
+  const user = await requireCan("projects");
   const sp = await searchParams;
   const { today, weekStartsOn } = await getToday();
   const requestedWeek = one(sp.week);
   const weekStart = startOfWeek(isIsoDate(requestedWeek) ? requestedWeek : today, weekStartsOn);
-  const admin = isAdmin(user.role);
+  // Seeing and correcting other people's time goes with deleting in Projects.
+  const admin = can(user, "projects", "delete");
+  const logs = can(user, "projects", "edit");
   const requestedUser = one(sp.user);
   const personId = admin && isUuid(requestedUser) ? requestedUser : user.id;
   const own = personId === user.id;
@@ -152,7 +154,7 @@ export default async function TimesheetPage({ searchParams }: { searchParams: Pr
         </div>
       )}
 
-      {own ? (
+      {own && logs ? (
         <section className="mt-8 max-w-3xl rounded-xl border border-line-strong p-4" aria-labelledby="log-title">
           <h2 id="log-title" className="section-title mb-3">
             Add time by hand
@@ -166,32 +168,34 @@ export default async function TimesheetPage({ searchParams }: { searchParams: Pr
       ) : null}
 
       {entries.length > 0 ? (
-        <section className="mt-8 max-w-3xl" aria-labelledby="entries-title">
-          <h2 id="entries-title" className="section-title mb-2">
-            Entries
-          </h2>
-          <ul className="border-t border-line">
-            {entries.map((e) => (
-              <li key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line py-2">
-                <span className="tabular w-24 text-muted">
-                  {formatWeekday(e.workDate)} {formatDate(e.workDate, today)}
-                </span>
-                <span className="tabular w-16 font-bold text-ink">{formatMinutes(e.minutes)}</span>
-                <span className="min-w-0 flex-1 truncate text-body">
-                  {e.taskTitle ?? e.projectName}
-                  {e.note ? <span className="text-muted">: {e.note}</span> : null}
-                </span>
-                {e.billable ? null : <span className="chip">Not billable</span>}
-                <ConfirmButton
-                  action={deleteTimeEntryAction.bind(null, e.id)}
-                  label="Delete"
-                  confirmLabel="Confirm delete"
-                  className="btn btn-ghost btn-sm text-danger"
-                />
-              </li>
-            ))}
-          </ul>
-        </section>
+        <Editable when={logs}>
+          <section className="mt-8 max-w-3xl" aria-labelledby="entries-title">
+            <h2 id="entries-title" className="section-title mb-2">
+              Entries
+            </h2>
+            <ul className="border-t border-line">
+              {entries.map((e) => (
+                <li key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line py-2">
+                  <span className="tabular w-24 text-muted">
+                    {formatWeekday(e.workDate)} {formatDate(e.workDate, today)}
+                  </span>
+                  <span className="tabular w-16 font-bold text-ink">{formatMinutes(e.minutes)}</span>
+                  <span className="min-w-0 flex-1 truncate text-body">
+                    {e.taskTitle ?? e.projectName}
+                    {e.note ? <span className="text-muted">: {e.note}</span> : null}
+                  </span>
+                  {e.billable ? null : <span className="chip">Not billable</span>}
+                  <ConfirmButton
+                    action={deleteTimeEntryAction.bind(null, e.id)}
+                    label="Delete"
+                    confirmLabel="Confirm delete"
+                    className="btn btn-ghost btn-sm text-danger"
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        </Editable>
       ) : null}
     </>
   );

@@ -5,14 +5,15 @@ import Link from "next/link";
 import { importContactsAction } from "@/actions/sales";
 import { ContactForm, ImportForm } from "@/components/sales-forms";
 import { EmptyState, PageHeader } from "@/components/ui";
-import { requireSales } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { listCompanyOptions, listContacts, listCustomFields, listSalesPeople } from "@/lib/sales-data";
 import { one, type SearchParams } from "@/lib/urls";
+import { can } from "@/lib/access";
 
 export const metadata: Metadata = { title: "Contacts" };
 
 export default async function ContactsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const user = await requireSales();
+  const user = await requireCan("contacts");
   const sp = await searchParams;
   const q = one(sp.q);
   const showArchived = one(sp.archived) === "1";
@@ -29,29 +30,33 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
         <Link href={showArchived ? "/sales/contacts" : "/sales/contacts?archived=1"} className="btn btn-ghost">
           {showArchived ? "Hide archived" : "Show archived"}
         </Link>
-        <a href="/sales/export/contacts" className="btn btn-ghost" download>
-          <Download size={15} aria-hidden />
-          Export CSV
-        </a>
+        {can(user, "contacts", "export") ? (
+          <a href="/sales/export/contacts" className="btn btn-ghost" download>
+            <Download size={15} aria-hidden />
+            Export CSV
+          </a>
+        ) : null}
       </PageHeader>
 
-      <div className="mb-5 grid items-start gap-3 lg:grid-cols-2">
-        <details className="rounded-xl border border-line-strong" open={contacts.length === 0 && !q}>
-          <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Add a contact</summary>
-          <div className="border-t border-line px-4 py-4">
-            <ContactForm companies={companies} people={people} me={user.id} defs={defs} />
-          </div>
-        </details>
-        <details className="rounded-xl border border-line-strong">
-          <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Import from a spreadsheet</summary>
-          <div className="border-t border-line px-4 py-4">
-            <ImportForm action={importContactsAction} noun="contacts" columns="Name, Email, Phone, Job title, Company, Notes" />
-            <p className="hint mt-3">
-              A company that is not on file yet is added as a prospect. Rows whose email is already a contact are skipped.
-            </p>
-          </div>
-        </details>
-      </div>
+      {can(user, "contacts", "create") ? (
+        <div className="mb-5 grid items-start gap-3 lg:grid-cols-2">
+          <details className="rounded-xl border border-line-strong" open={contacts.length === 0 && !q}>
+            <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Add a contact</summary>
+            <div className="border-t border-line px-4 py-4">
+              <ContactForm companies={companies} people={people} me={user.id} defs={defs} />
+            </div>
+          </details>
+          <details className="rounded-xl border border-line-strong">
+            <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Import from a spreadsheet</summary>
+            <div className="border-t border-line px-4 py-4">
+              <ImportForm action={importContactsAction} noun="contacts" columns="Name, Email, Phone, Job title, Company, Notes" />
+              <p className="hint mt-3">
+                A company that is not on file yet is added as a prospect. Rows whose email is already a contact are skipped.
+              </p>
+            </div>
+          </details>
+        </div>
+      ) : null}
 
       <Form action="/sales/contacts" className="mb-4 flex flex-wrap items-center gap-2">
         {showArchived ? <input type="hidden" name="archived" value="1" /> : null}

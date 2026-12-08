@@ -5,7 +5,7 @@ import { NewInvoiceForm, TimeInvoiceForm } from "@/components/finance-forms";
 import { InvoiceStatePill } from "@/components/finance-ui";
 import { Stat, StatRow, Tabs } from "@/components/sales-ui";
 import { EmptyState, PageHeader } from "@/components/ui";
-import { requireFinance } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { balanceDue, documentNumber, invoiceState } from "@/lib/finance";
 import {
   getInvoiceSummary,
@@ -19,6 +19,7 @@ import { formatDate, formatMinutes } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { one, type SearchParams } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { can } from "@/lib/access";
 
 export const metadata: Metadata = { title: "Invoices" };
 
@@ -26,7 +27,7 @@ const FILTERS: InvoiceFilter[] = ["all", "draft", "unpaid", "overdue", "paid", "
 const FILTER_LABEL: Record<InvoiceFilter, string> = { all: "All", draft: "Drafts", unpaid: "Unpaid", overdue: "Overdue", paid: "Paid", void: "Void" };
 
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const user = await requireFinance();
+  const user = await requireCan("invoices");
   const param = one((await searchParams).show) as InvoiceFilter | undefined;
   const filter: InvoiceFilter = param && FILTERS.includes(param) ? param : "all";
   const { today } = await getToday();
@@ -46,14 +47,18 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader title="Invoices" description="Draft, issue and track what clients owe. An invoice gets its number when it is issued.">
-        <a href="/finance/export/invoices" className="btn btn-ghost" download>
-          <Download size={15} aria-hidden />
-          Invoices CSV
-        </a>
-        <a href="/finance/export/payments" className="btn btn-ghost" download>
-          <Download size={15} aria-hidden />
-          Payments CSV
-        </a>
+        {can(user, "invoices", "export") ? (
+          <>
+            <a href="/finance/export/invoices" className="btn btn-ghost" download>
+              <Download size={15} aria-hidden />
+              Invoices CSV
+            </a>
+            <a href="/finance/export/payments" className="btn btn-ghost" download>
+              <Download size={15} aria-hidden />
+              Payments CSV
+            </a>
+          </>
+        ) : null}
       </PageHeader>
 
       <StatRow>
@@ -63,24 +68,26 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
         <Stat value={formatMinutes(unbilledMinutes)} label="of tracked time not billed yet" />
       </StatRow>
 
-      <div className="mb-5 grid items-start gap-3 lg:grid-cols-2">
-        <details className="rounded-xl border border-line-strong">
-          <summary className="cursor-pointer px-4 py-3 font-bold text-ink">New invoice</summary>
-          <div className="border-t border-line px-4 py-4">
-            <NewInvoiceForm companies={companies} projects={projects} />
-          </div>
-        </details>
-        <details className="rounded-xl border border-line-strong">
-          <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Invoice tracked time</summary>
-          <div className="border-t border-line px-4 py-4">
-            <TimeInvoiceForm
-              projects={unbilled.map((p) => ({ id: p.id, name: p.name, clientName: p.clientName, hours: formatMinutes(p.minutes), rate: p.hourlyRate }))}
-              defaultRate={ws?.defaultHourlyRate ?? 0}
-              currency={currency}
-            />
-          </div>
-        </details>
-      </div>
+      {can(user, "invoices", "create") ? (
+        <div className="mb-5 grid items-start gap-3 lg:grid-cols-2">
+          <details className="rounded-xl border border-line-strong">
+            <summary className="cursor-pointer px-4 py-3 font-bold text-ink">New invoice</summary>
+            <div className="border-t border-line px-4 py-4">
+              <NewInvoiceForm companies={companies} projects={projects} />
+            </div>
+          </details>
+          <details className="rounded-xl border border-line-strong">
+            <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Invoice tracked time</summary>
+            <div className="border-t border-line px-4 py-4">
+              <TimeInvoiceForm
+                projects={unbilled.map((p) => ({ id: p.id, name: p.name, clientName: p.clientName, hours: formatMinutes(p.minutes), rate: p.hourlyRate }))}
+                defaultRate={ws?.defaultHourlyRate ?? 0}
+                currency={currency}
+              />
+            </div>
+          </details>
+        </div>
+      ) : null}
 
       <Tabs
         items={FILTERS.map((f) => ({

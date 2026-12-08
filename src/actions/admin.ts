@@ -1,46 +1,80 @@
 "use server";
 
+import { randomBytes } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { db } from "@/db/client";
-import { clients, notifications, roleEnum, users, workspace } from "@/db/schema";
-import { assignableRoles, canManageUser } from "@/lib/access";
+import { db, type Tx } from "@/db/client";
+import { clients, notifications, recoveryCodes, roles, users, workspace } from "@/db/schema";
+import { canAssignRole, canManageUser } from "@/lib/access";
 import { audit } from "@/lib/audit";
-import { destroyAllSessions, requireAdmin, requireUser } from "@/lib/auth";
+import { destroyAllSessions, requireCan, requireUser, type SessionUser } from "@/lib/auth";
 import { isHexColor } from "@/lib/brand";
-import { parseMoney } from "@/lib/money";
 import { isUniqueViolation } from "@/lib/db-errors";
+import { emailBrand, emailReady, queueEmail } from "@/lib/email/outbox";
+import { inviteEmail, passwordResetEmail } from "@/lib/email/templates";
 import { fail, firstIssue, formValues, zEmail, zId, zName, zOptionalId, type FormState } from "@/lib/forms";
 import { isValidTimeZone } from "@/lib/format";
-import { hashPassword, passwordProblem } from "@/lib/password";
+import { parseMoney } from "@/lib/money";
+import { appOrigin } from "@/lib/origin";
+import { hashPassword } from "@/lib/password";
+import { INVITE_HOURS, issueToken, RESET_MINUTES } from "@/lib/tokens";
 
 // Users ----------------------------------------------------------------------
 
-const createUserSchema = z.object({
+const inviteSchema = z.object({
   name: zName("Name"),
   email: zEmail,
-  role: z.enum(roleEnum.enumValues),
+  roleId: zId,
   clientId: zOptionalId.optional(),
-  password: z.string(),
 });
 
+type Invitee = { id: string; name: string; email: string };
+
 /**
- * Adds a team member or a client-portal user with a temporary password.
- * They are asked to choose their own password the first time they sign in.
+ * Issues an invitation link and queues its email, in the caller's transaction.
+ * Returns the link when email is not set up, so it can be handed over another way.
  */
-export async function createUserAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
-  const parsed = createUserSchema.safeParse(formValues(formData));
+async function sendInvite(tx: Tx, inviter: SessionUser, invitee: Invitee, role: { name: string; kind: string }, origin: string): Promise<string | null> {
+  const token = await issueToken({ userId: invitee.id, kind: "invite", createdBy: inviter.id }, tx);
+  const brand = await emailBrand(origin, tx);
+  const link = `${brand.appUrl}/invite/${token}`;
+  const ready = await emailReady();
+  if (!ready.ready) return link;
+  await queueEmail(
+    {
+      ...inviteEmail(brand, { name: invitee.name, inviterName: inviter.name, roleName: role.name, link, hours: INVITE_HOURS, portal: role.kind === "client" }),
+      to: invitee.email,
+      toName: invitee.name,
+      template: "invite",
+      entityType: "user",
+      entityId: invitee.id,
+      userId: invitee.id,
+      createdBy: inviter.id,
+    },
+    tx,
+  );
+  return null;
+}
+
+const LINK_NOTE = "Email is not set up yet, so nothing was sent. Copy this link and give it to them yourself. It works once.";
+
+/**
+ * Adds a team member or a client-portal user and emails them an invitation.
+ * They choose their own password from the link, which works for 72 hours.
+ */
+export async function inviteUserAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const admin = await requireCan("settings", "edit");
+  const parsed = inviteSchema.safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
-  const { name, email, role, password } = parsed.data;
-  if (!assignableRoles(admin).includes(role)) return fail("You cannot create a user with that role.");
-  const problem = passwordProblem(password);
-  if (problem) return fail(`Temporary password: ${problem}`);
+  const { name, email, roleId } = parsed.data;
+  const [role] = await db.select().from(roles).where(eq(roles.id, roleId)).limit(1);
+  if (!role) return fail("That role no longer exists. Reload the page.");
+  if (!canAssignRole(admin, role)) return fail("You cannot give someone that role.");
 
   let clientId: string | null = null;
-  if (role === "client") {
+  if (role.kind === "client") {
     clientId = parsed.data.clientId ?? null;
     if (!clientId) return fail("Choose which client this person belongs to.");
     const [client] = await db
@@ -51,46 +85,58 @@ export async function createUserAction(_prev: FormState, formData: FormData): Pr
     if (!client) return fail("That client no longer exists.");
   }
 
-  let userId: string;
+  const origin = await appOrigin();
+  // Until the invitation is accepted the account holds a random password nobody knows.
+  const passwordHash = await hashPassword(randomBytes(24).toString("base64url"));
+  let link: string | null;
   try {
-    const [row] = await db
-      .insert(users)
-      .values({
-        name,
-        email,
-        role,
-        clientId,
-        passwordHash: await hashPassword(password),
-        mustChangePassword: true,
-      })
-      .returning({ id: users.id });
-    userId = row.id;
+    link = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(users)
+        .values({ name, email, role: role.kind, roleId: role.id, clientId, passwordHash, passwordSetAt: null })
+        .returning({ id: users.id });
+      await audit(
+        { actorId: admin.id, action: "user.invite", entityType: "user", entityId: row.id, summary: `invited ${name} as ${role.name}` },
+        tx,
+      );
+      return sendInvite(tx, admin, { id: row.id, name, email }, role, origin);
+    });
   } catch (err) {
     if (isUniqueViolation(err)) return fail("Someone with that email already has an account.");
     throw err;
   }
-  await audit({
-    actorId: admin.id,
-    action: "user.create",
-    entityType: "user",
-    entityId: userId,
-    summary: `added ${name} as ${role === "client" ? "a client user" : role}`,
-  });
   refresh();
-  return { ok: `${name} can now sign in with the temporary password.` };
+  return link ? { ok: `${name} is added. ${LINK_NOTE}`, link } : { ok: `Invitation sent to ${email}. The link works for ${INVITE_HOURS} hours.` };
 }
 
-async function manageableUser(adminId: string, adminRole: (typeof roleEnum.enumValues)[number], userId: string) {
+async function manageableUser(admin: SessionUser, userId: string) {
   if (!zId.safeParse(userId).success) return null;
   const [target] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!target) return null;
-  if (!canManageUser({ id: adminId, role: adminRole, clientId: null }, target)) return null;
+  if (!canManageUser(admin, target)) return null;
   return target;
 }
 
+/** Sends a fresh invitation to someone who has not accepted theirs yet. The earlier link stops working. */
+export async function resendInviteAction(userId: string): Promise<FormState> {
+  const admin = await requireCan("settings", "edit");
+  const target = await manageableUser(admin, userId);
+  if (!target || !target.isActive) return fail("You cannot change that account.");
+  if (target.passwordSetAt) return fail(`${target.name} has already accepted their invitation.`);
+  const [role] = await db.select().from(roles).where(eq(roles.id, target.roleId)).limit(1);
+  if (!role) return fail("That person's role no longer exists.");
+  const origin = await appOrigin();
+  const link = await db.transaction(async (tx) => {
+    await audit({ actorId: admin.id, action: "user.invite_resend", entityType: "user", entityId: target.id, summary: `sent ${target.name} a new invitation` }, tx);
+    return sendInvite(tx, admin, target, role, origin);
+  });
+  refresh();
+  return link ? { ok: LINK_NOTE, link } : { ok: `A new invitation is on its way to ${target.email}.` };
+}
+
 export async function setUserActiveAction(userId: string, active: boolean): Promise<FormState> {
-  const admin = await requireAdmin();
-  const target = await manageableUser(admin.id, admin.role, userId);
+  const admin = await requireCan("settings", "edit");
+  const target = await manageableUser(admin, userId);
   if (!target) return fail("You cannot change that account.");
   await db.update(users).set({ isActive: active }).where(eq(users.id, target.id));
   if (!active) await destroyAllSessions(target.id);
@@ -105,103 +151,83 @@ export async function setUserActiveAction(userId: string, active: boolean): Prom
   return { ok: active ? "Account reactivated." : "Account deactivated and signed out everywhere." };
 }
 
-export async function setUserRoleAction(userId: string, role: string): Promise<FormState> {
-  const admin = await requireAdmin();
-  const parsed = z.enum(["admin", "member"]).safeParse(role);
-  if (!parsed.success) return fail("Choose admin or member.");
-  const target = await manageableUser(admin.id, admin.role, userId);
-  if (!target || target.role === "client") return fail("You cannot change that account.");
-  if (!assignableRoles(admin).includes(parsed.data)) return fail("Only the owner can make someone an admin.");
-  await db.update(users).set({ role: parsed.data }).where(eq(users.id, target.id));
+/** Changes what someone may do by giving them another role. Team members keep team roles; client users keep client roles. */
+export async function setUserRoleAction(userId: string, roleId: string): Promise<FormState> {
+  const admin = await requireCan("settings", "edit");
+  if (!zId.safeParse(roleId).success) return fail("Choose a role.");
+  const target = await manageableUser(admin, userId);
+  if (!target) return fail("You cannot change that account.");
+  const [[role], [previous]] = await Promise.all([
+    db.select().from(roles).where(eq(roles.id, roleId)).limit(1),
+    db.select({ name: roles.name }).from(roles).where(eq(roles.id, target.roleId)).limit(1),
+  ]);
+  if (!role) return fail("That role no longer exists. Reload the page.");
+  if (!canAssignRole(admin, role)) return fail(role.kind === "admin" ? "Only the owner can make someone an admin." : "You cannot give someone that role.");
+  if ((role.kind === "client") !== (target.role === "client")) {
+    return fail(target.role === "client" ? "A client user can only hold a client role." : "A team member can only hold a team role.");
+  }
+  if (role.id === target.roleId) return {};
+  await db.update(users).set({ roleId: role.id, role: role.kind }).where(eq(users.id, target.id));
   await audit({
     actorId: admin.id,
     action: "user.role",
     entityType: "user",
     entityId: target.id,
-    summary: `changed ${target.name} from ${target.role} to ${parsed.data}`,
+    summary: `changed the role of ${target.name} from ${previous?.name ?? "unknown"} to ${role.name}`,
+    meta: { from: target.roleId, to: role.id },
   });
   refresh();
-  return { ok: "Role changed." };
+  return { ok: "Role changed. It applies from their next click." };
 }
 
-export async function resetPasswordAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
-  const parsed = z.object({ userId: zId, password: z.string() }).safeParse(formValues(formData));
-  if (!parsed.success) return fail(firstIssue(parsed.error));
-  const problem = passwordProblem(parsed.data.password);
-  if (problem) return fail(problem);
-  const target = await manageableUser(admin.id, admin.role, parsed.data.userId);
-  if (!target) return fail("You cannot change that account.");
-  await db
-    .update(users)
-    .set({
-      passwordHash: await hashPassword(parsed.data.password),
-      mustChangePassword: true,
-      failedLogins: 0,
-      lockedUntil: null,
-    })
-    .where(eq(users.id, target.id));
+/** Emails someone a link to choose a new password, and signs them out everywhere. */
+export async function sendPasswordResetAction(userId: string): Promise<FormState> {
+  const admin = await requireCan("settings", "edit");
+  const target = await manageableUser(admin, userId);
+  if (!target || !target.isActive) return fail("You cannot change that account.");
+  if (!target.passwordSetAt) return fail(`${target.name} has not accepted their invitation yet. Send a new invitation instead.`);
+  const origin = await appOrigin();
+  const ready = await emailReady();
+  const link = await db.transaction(async (tx) => {
+    const token = await issueToken({ userId: target.id, kind: "reset", createdBy: admin.id }, tx);
+    const brand = await emailBrand(origin, tx);
+    const url = `${brand.appUrl}/reset/${token}`;
+    await tx.update(users).set({ failedLogins: 0, lockedUntil: null }).where(eq(users.id, target.id));
+    await audit({ actorId: admin.id, action: "user.password_reset_send", entityType: "user", entityId: target.id, summary: `sent ${target.name} a password reset link` }, tx);
+    if (!ready.ready) return url;
+    await queueEmail(
+      {
+        ...passwordResetEmail(brand, { name: target.name, link: url, minutes: RESET_MINUTES }),
+        to: target.email,
+        toName: target.name,
+        template: "password_reset",
+        entityType: "user",
+        entityId: target.id,
+        userId: target.id,
+        createdBy: admin.id,
+      },
+      tx,
+    );
+    return null;
+  });
   await destroyAllSessions(target.id);
-  await audit({
-    actorId: admin.id,
-    action: "user.password_reset",
-    entityType: "user",
-    entityId: target.id,
-    summary: `reset the password of ${target.name}`,
-  });
   refresh();
-  return { ok: `${target.name} must sign in with the new temporary password.` };
+  return link ? { ok: LINK_NOTE, link } : { ok: `A reset link is on its way to ${target.email}. It works for ${RESET_MINUTES} minutes.` };
 }
 
-/** Lets a member into the Sales module, or takes that away. Owners and admins always have it. */
-export async function setSalesAccessAction(userId: string, allowed: boolean): Promise<FormState> {
-  const admin = await requireAdmin();
-  const target = await manageableUser(admin.id, admin.role, userId);
-  if (!target || target.role !== "member") return fail("Sales access can only be changed for members.");
-  await db.update(users).set({ salesAccess: allowed === true }).where(eq(users.id, target.id));
-  await audit({
-    actorId: admin.id,
-    action: "user.sales_access",
-    entityType: "user",
-    entityId: target.id,
-    summary: `${allowed ? "gave" : "removed"} Sales access ${allowed ? "to" : "from"} ${target.name}`,
+/** For someone who lost their phone: removes their two-factor set-up so they can set it up again at next sign-in. */
+export async function resetTwoFactorAction(userId: string): Promise<FormState> {
+  const admin = await requireCan("settings", "edit");
+  const target = await manageableUser(admin, userId);
+  if (!target) return fail("You cannot change that account.");
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ totpSecret: null, totpEnabledAt: null, totpLastStep: null }).where(eq(users.id, target.id));
+    await tx.delete(recoveryCodes).where(eq(recoveryCodes.userId, target.id));
+    await audit({ actorId: admin.id, action: "user.two_factor_reset", entityType: "user", entityId: target.id, summary: `reset two-factor sign-in for ${target.name}` }, tx);
   });
+  await destroyAllSessions(target.id);
   refresh();
-  return {};
-}
-
-/** Lets a member into the Finance module, or takes that away. Owners and admins always have it. */
-export async function setFinanceAccessAction(userId: string, allowed: boolean): Promise<FormState> {
-  const admin = await requireAdmin();
-  const target = await manageableUser(admin.id, admin.role, userId);
-  if (!target || target.role !== "member") return fail("Finance access can only be changed for members.");
-  await db.update(users).set({ financeAccess: allowed === true }).where(eq(users.id, target.id));
-  await audit({
-    actorId: admin.id,
-    action: "user.finance_access",
-    entityType: "user",
-    entityId: target.id,
-    summary: `${allowed ? "gave" : "removed"} Finance access ${allowed ? "to" : "from"} ${target.name}`,
-  });
-  refresh();
-  return {};
-}
-
-/** Lets a member do HR work, or takes that away. Owners and admins always can. */
-export async function setPeopleAccessAction(userId: string, allowed: boolean): Promise<FormState> {
-  const admin = await requireAdmin();
-  const target = await manageableUser(admin.id, admin.role, userId);
-  if (!target || target.role !== "member") return fail("People access can only be changed for members.");
-  await db.update(users).set({ peopleAccess: allowed === true }).where(eq(users.id, target.id));
-  await audit({
-    actorId: admin.id,
-    action: "user.people_access",
-    entityType: "user",
-    entityId: target.id,
-    summary: `${allowed ? "gave" : "removed"} People access ${allowed ? "to" : "from"} ${target.name}`,
-  });
-  refresh();
-  return {};
+  return { ok: `${target.name} is signed out and will set up two-factor sign-in again.` };
 }
 
 /**
@@ -209,7 +235,7 @@ export async function setPeopleAccessAction(userId: string, allowed: boolean): P
  * profit in Finance reports and is shown nowhere else. Empty clears it.
  */
 export async function setCostRateAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("pay", "edit");
   const userId = String(formData.get("userId") ?? "");
   const raw = String(formData.get("costRate") ?? "").trim();
   const [target] = zId.safeParse(userId).success
@@ -248,7 +274,7 @@ const workspaceSchema = z.object({
 });
 
 export async function updateWorkspaceAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   const parsed = workspaceSchema.safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { logoUrl, weekStartsOn, brandColor, ...rest } = parsed.data;
@@ -274,12 +300,13 @@ export async function updateWorkspaceAction(_prev: FormState, formData: FormData
 
 // Notifications --------------------------------------------------------------
 
-export async function markAllReadAction(): Promise<void> {
+/** Marks everything read, or only one module's notifications when a module is given. */
+export async function markAllReadAction(moduleKey?: string): Promise<void> {
   const user = await requireUser();
   await db
     .update(notifications)
     .set({ readAt: new Date() })
-    .where(and(eq(notifications.userId, user.id), isNull(notifications.readAt)));
+    .where(and(eq(notifications.userId, user.id), isNull(notifications.readAt), typeof moduleKey === "string" && moduleKey ? eq(notifications.module, moduleKey) : undefined));
   refresh();
 }
 

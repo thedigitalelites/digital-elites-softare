@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lte, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -15,12 +15,12 @@ import {
   projects,
   quotes,
   timeEntries,
-  users,
   workspace,
 } from "@/db/schema";
-import { canUseFinance, canUseSales } from "@/lib/access";
+import { can } from "@/lib/access";
+import { activeUserIdsWhere } from "@/lib/role-data";
 import { audit, notify } from "@/lib/audit";
-import { requireAdmin, requireFinance, requireQuotes, requireStaff } from "@/lib/auth";
+import { requireCan, requireStaff } from "@/lib/auth";
 import {
   computeTotals,
   documentNumber,
@@ -78,18 +78,15 @@ async function companyExists(clientId: string): Promise<{ name: string } | null>
   return row ?? null;
 }
 
-async function financeUserIds(tx: Tx): Promise<string[]> {
-  const rows = await tx
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.isActive, true), or(inArray(users.role, ["owner", "admin"]), and(eq(users.role, "member"), eq(users.financeAccess, true)))));
-  return rows.map((r) => r.id);
+/** Everyone whose role lets them decide expense claims. */
+function financeUserIds(tx: Tx): Promise<string[]> {
+  return activeUserIdsWhere((role) => can(role, "expenses", "approve"), tx);
 }
 
 // Invoices ---------------------------------------------------------------------
 
 export async function createInvoiceAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireFinance();
+  const user = await requireCan("invoices", "create");
   const parsed = z.object({ clientId: zId, projectId: zOptId }).safeParse(formValues(formData));
   if (!parsed.success) return fail("Choose who the invoice is for.");
   const { clientId, projectId } = parsed.data;
@@ -114,7 +111,7 @@ export async function createInvoiceAction(_prev: FormState, formData: FormData):
  * tied to the invoice in the same transaction, so nothing is billed twice.
  */
 export async function createInvoiceFromTimeAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireFinance();
+  const user = await requireCan("invoices", "create");
   const parsed = z.object({ projectId: zId, rate: z.string(), through: zOptDate }).safeParse(formValues(formData));
   if (!parsed.success) return fail("Choose a project to invoice.");
   const { projectId, through } = parsed.data;
@@ -162,7 +159,7 @@ export async function createInvoiceFromTimeAction(_prev: FormState, formData: Fo
 }
 
 export async function saveInvoiceAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireFinance();
+  const user = await requireCan("invoices", "edit");
   const parsed = z
     .object({ id: zId, clientId: zId, projectId: zOptId, issueDate: zOptDate, dueDate: zOptDate, notes: zOpt(2000) })
     .safeParse(formValues(formData));
@@ -193,7 +190,7 @@ export async function saveInvoiceAction(_prev: FormState, formData: FormData): P
 
 /** Gives the draft its number and dates and locks it. From here it can only be paid or voided. */
 export async function issueInvoiceAction(invoiceId: string): Promise<FormState> {
-  const user = await requireFinance();
+  const user = await requireCan("invoices", "edit");
   if (!zId.safeParse(invoiceId).success) return fail("That invoice could not be found.");
   const result = await db.transaction(async (tx): Promise<{ error: string } | { label: string }> => {
     const [invoice] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).for("update").limit(1);
@@ -227,7 +224,7 @@ export async function issueInvoiceAction(invoiceId: string): Promise<FormState> 
 }
 
 export async function recordPaymentAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireFinance();
+  const user = await requireCan("invoices", "edit");
   const parsed = z
     .object({ invoiceId: zId, amount: z.string(), paidOn: z.string(), method: zOpt(40), reference: zOpt(120) })
     .safeParse(formValues(formData));
@@ -261,6 +258,20 @@ export async function recordPaymentAction(_prev: FormState, formData: FormData):
       },
       tx,
     );
+    // Whoever raised the invoice hears that money came in.
+    if (invoice.createdBy) {
+      await notify(
+        {
+          userIds: [invoice.createdBy],
+          actorId: user.id,
+          event: "payment_received",
+          module: "finance",
+          title: `Payment of ${formatMoney(amount, ws.currency)} received on invoice ${documentNumber(ws.invoicePrefix, invoice.number ?? 0)}`,
+          link: `/finance/invoices/${invoiceId}`,
+        },
+        tx,
+      );
+    }
     return { paidInFull };
   });
   if ("error" in result) return fail(result.error);
@@ -269,7 +280,7 @@ export async function recordPaymentAction(_prev: FormState, formData: FormData):
 }
 
 export async function deletePaymentAction(paymentId: string): Promise<FormState> {
-  const user = await requireFinance();
+  const user = await requireCan("invoices", "delete");
   if (!zId.safeParse(paymentId).success) return fail("That payment could not be found.");
   const problem = await db.transaction(async (tx) => {
     const [payment] = await tx.select().from(payments).where(eq(payments.id, paymentId)).limit(1);
@@ -291,7 +302,7 @@ export async function deletePaymentAction(paymentId: string): Promise<FormState>
 
 /** Cancels an issued invoice. Its number stays used, and any tracked time on it can be billed again. */
 export async function voidInvoiceAction(invoiceId: string): Promise<FormState> {
-  const user = await requireFinance();
+  const user = await requireCan("invoices", "edit");
   if (!zId.safeParse(invoiceId).success) return fail("That invoice could not be found.");
   const problem = await db.transaction(async (tx) => {
     const [invoice] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).for("update").limit(1);
@@ -310,7 +321,7 @@ export async function voidInvoiceAction(invoiceId: string): Promise<FormState> {
 }
 
 export async function deleteInvoiceAction(invoiceId: string): Promise<FormState> {
-  const user = await requireFinance();
+  const user = await requireCan("invoices", "delete");
   if (!zId.safeParse(invoiceId).success) return fail("That invoice could not be found.");
   const problem = await db.transaction(async (tx) => {
     const [invoice] = await tx.select({ status: invoices.status }).from(invoices).where(eq(invoices.id, invoiceId)).for("update").limit(1);
@@ -328,13 +339,13 @@ export async function deleteInvoiceAction(invoiceId: string): Promise<FormState>
 // Quotes -----------------------------------------------------------------------
 
 export async function createQuoteAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireQuotes();
+  const user = await requireCan("quotes", "create");
   const parsed = z.object({ clientId: zId, title: zName("A title", 160), dealId: zOptId }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { clientId, title } = parsed.data;
   if (!(await companyExists(clientId))) return fail("That company no longer exists.");
   // Only someone who can see deals may tie a quote to one or copy its value.
-  const dealId = canUseSales(user) ? parsed.data.dealId : null;
+  const dealId = can(user, "deals") ? parsed.data.dealId : null;
   const [deal] = dealId ? await db.select({ id: deals.id, title: deals.title, amount: deals.amount }).from(deals).where(eq(deals.id, dealId)).limit(1) : [];
   const ws = await settings();
   const today = todayInZone(ws.timezone);
@@ -367,7 +378,7 @@ export async function createQuoteAction(_prev: FormState, formData: FormData): P
 }
 
 export async function saveQuoteAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireQuotes();
+  const user = await requireCan("quotes", "edit");
   const parsed = z
     .object({ id: zId, title: zName("A title", 160), clientId: zId, issueDate: zOptDate, validUntil: zOptDate, notes: zOpt(2000) })
     .safeParse(formValues(formData));
@@ -405,7 +416,7 @@ const QUOTE_MOVES: Record<string, string[]> = {
 };
 
 export async function setQuoteStatusAction(quoteId: string, status: string): Promise<FormState> {
-  const user = await requireQuotes();
+  const user = await requireCan("quotes", "edit");
   const next = z.enum(["draft", "sent", "accepted", "declined"]).safeParse(status);
   if (!zId.safeParse(quoteId).success || !next.success) return fail("That quote could not be updated.");
   const problem = await db.transaction(async (tx) => {
@@ -425,7 +436,7 @@ export async function setQuoteStatusAction(quoteId: string, status: string): Pro
 
 /** Copies an accepted quote into a draft invoice. Needs Finance access, unlike the rest of quoting. */
 export async function quoteToInvoiceAction(quoteId: string): Promise<FormState> {
-  const user = await requireFinance();
+  const user = await requireCan("invoices", "create");
   if (!zId.safeParse(quoteId).success) return fail("That quote could not be found.");
   const result = await db.transaction(async (tx): Promise<{ error: string } | { invoiceId: string }> => {
     const [quote] = await tx.select().from(quotes).where(eq(quotes.id, quoteId)).for("update").limit(1);
@@ -461,7 +472,7 @@ export async function quoteToInvoiceAction(quoteId: string): Promise<FormState> 
 }
 
 export async function deleteQuoteAction(quoteId: string): Promise<FormState> {
-  const user = await requireQuotes();
+  const user = await requireCan("quotes", "delete");
   if (!zId.safeParse(quoteId).success) return fail("That quote could not be found.");
   const [row] = await db.delete(quotes).where(and(eq(quotes.id, quoteId), eq(quotes.status, "draft"))).returning({ title: quotes.title });
   if (!row) return fail("Only a draft quote can be deleted. Reopen it as a draft first.");
@@ -497,7 +508,7 @@ export async function submitExpenseAction(_prev: FormState, formData: FormData):
       tx,
     );
     await notify(
-      { userIds: await financeUserIds(tx), actorId: user.id, kind: "expense", title: `${user.name} submitted an expense of ${formatMoney(amount, ws.currency)}`, link: "/expenses?show=pending" },
+      { userIds: await financeUserIds(tx), actorId: user.id, event: "approval_needed", module: "finance", title: `${user.name} submitted an expense of ${formatMoney(amount, ws.currency)}`, link: "/expenses?show=pending" },
       tx,
     );
   });
@@ -506,7 +517,7 @@ export async function submitExpenseAction(_prev: FormState, formData: FormData):
 }
 
 export async function decideExpenseAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireFinance();
+  const user = await requireCan("expenses", "approve");
   const parsed = z.object({ id: zId, decision: z.enum(["approved", "rejected"]), note: zOpt(300) }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { id, decision, note } = parsed.data;
@@ -521,7 +532,7 @@ export async function decideExpenseAction(_prev: FormState, formData: FormData):
     await tx.update(expenses).set({ status: decision, decidedBy: user.id, decidedAt: new Date(), decisionNote: note }).where(eq(expenses.id, id));
     await audit({ actorId: user.id, action: `expense.${decision}`, entityType: "expense", entityId: id, summary: `${decision} an expense of ${formatMoney(expense.amount, ws.currency)}` }, tx);
     await notify(
-      { userIds: [expense.userId], actorId: user.id, kind: "expense", title: `Your expense of ${formatMoney(expense.amount, ws.currency)} was ${decision}`, link: "/expenses" },
+      { userIds: [expense.userId], actorId: user.id, event: "approval_decided", module: "finance", title: `Your expense of ${formatMoney(expense.amount, ws.currency)} was ${decision}`, link: "/expenses" },
       tx,
     );
     return null;
@@ -537,7 +548,7 @@ export async function deleteExpenseAction(expenseId: string): Promise<FormState>
   if (!zId.safeParse(expenseId).success) return fail("That expense could not be found.");
   const deleted = await db
     .delete(expenses)
-    .where(and(eq(expenses.id, expenseId), canUseFinance(user) ? undefined : and(eq(expenses.userId, user.id), eq(expenses.status, "submitted"))))
+    .where(and(eq(expenses.id, expenseId), can(user, "expenses", "delete") ? undefined : and(eq(expenses.userId, user.id), eq(expenses.status, "submitted"))))
     .returning({ id: expenses.id });
   if (deleted.length === 0) return fail("You can only withdraw your own expenses while they are waiting for approval.");
   await audit({ actorId: user.id, action: "expense.delete", entityType: "expense", entityId: expenseId, summary: "removed an expense" });
@@ -548,7 +559,7 @@ export async function deleteExpenseAction(expenseId: string): Promise<FormState>
 // Settings and billing details ----------------------------------------------------
 
 export async function updateFinanceSettingsAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   const parsed = z
     .object({
       legalName: zOpt(160),
@@ -582,7 +593,7 @@ export async function updateFinanceSettingsAction(_prev: FormState, formData: Fo
 }
 
 export async function updateBillingDetailsAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireFinance();
+  const user = await requireCan("invoices", "edit");
   const parsed = z
     .object({
       clientId: zId,

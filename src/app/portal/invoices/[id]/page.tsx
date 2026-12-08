@@ -9,11 +9,13 @@ import { getPortalInvoice } from "@/lib/finance-data";
 import { formatDate } from "@/lib/format";
 import { isUuid } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { clientCan } from "@/lib/access";
 
 export const metadata: Metadata = { title: "Invoice" };
 
 export default async function PortalInvoicePage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireClientUser();
+  if (!clientCan(user, "invoices")) notFound();
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const [found, ws, { today }] = await Promise.all([getPortalInvoice(user, id), getWorkspace(), getToday()]);

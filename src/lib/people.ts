@@ -4,7 +4,8 @@
  * Leave is counted in half days throughout, so 2.5 days is 5.
  */
 import type { ChecklistKind, EmploymentType, LeaveStatus, PayPeriod, Role } from "@/db/schema";
-import { canUsePeople } from "./access";
+import { can } from "./access";
+import type { Permissions } from "./permissions";
 import { addDays } from "./format";
 
 export const EMPLOYMENT_TYPES: EmploymentType[] = ["full_time", "part_time", "contractor", "intern"];
@@ -105,16 +106,16 @@ export function rangesOverlap(aStart: string, aEnd: string, bStart: string, bEnd
   return aStart <= bEnd && bStart <= aEnd;
 }
 
-type Decider = { id: string; role: Role; peopleAccess?: boolean };
+type Decider = { id: string; role: Role; permissions?: Permissions | null };
 
 /**
- * A request is decided by the person's manager or by someone with People
- * access. Nobody decides their own, except the owner, who has nobody above them.
+ * A request is decided by the person's manager or by someone whose role may
+ * approve leave. Nobody decides their own, except the owner, who has nobody above them.
  */
 export function canDecideLeave(actor: Decider, request: { userId: string }, managerId: string | null): boolean {
   if (actor.role === "client") return false;
   if (request.userId === actor.id) return actor.role === "owner";
-  return canUsePeople(actor) || managerId === actor.id;
+  return can(actor, "leave", "approve") || managerId === actor.id;
 }
 
 /** "3 years, 2 months", "5 months", "Less than a month". Null before the start date or when it is unknown. */

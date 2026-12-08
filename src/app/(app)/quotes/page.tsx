@@ -5,20 +5,21 @@ import { QuoteStatusPill } from "@/components/finance-ui";
 import { Tabs } from "@/components/sales-ui";
 import { EmptyState, PageHeader } from "@/components/ui";
 import type { QuoteStatus } from "@/db/schema";
-import { requireQuotes } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { QUOTE_STATUS_LABEL, documentNumber } from "@/lib/finance";
 import { listBillableCompanies, listQuotes } from "@/lib/finance-data";
 import { formatDate } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { one, type SearchParams } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { can } from "@/lib/access";
 
 export const metadata: Metadata = { title: "Quotes" };
 
 const STATUSES: QuoteStatus[] = ["draft", "sent", "accepted", "declined"];
 
 export default async function QuotesPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const user = await requireQuotes();
+  const user = await requireCan("quotes");
   const param = one((await searchParams).status) as QuoteStatus | undefined;
   const status = param && STATUSES.includes(param) ? param : "all";
   const [quotes, companies, ws, { today }] = await Promise.all([
@@ -34,12 +35,14 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
     <>
       <PageHeader title="Quotes" description="Priced proposals for clients and prospects. An accepted quote becomes an invoice with the same lines." />
 
-      <details className="mb-5 rounded-xl border border-line-strong" open={quotes.length === 0 && status === "all"}>
-        <summary className="cursor-pointer px-4 py-3 font-bold text-ink">New quote</summary>
-        <div className="max-w-2xl border-t border-line px-4 py-4">
-          <NewQuoteForm companies={companies} />
-        </div>
-      </details>
+      {can(user, "quotes", "create") ? (
+        <details className="mb-5 rounded-xl border border-line-strong" open={quotes.length === 0 && status === "all"}>
+          <summary className="cursor-pointer px-4 py-3 font-bold text-ink">New quote</summary>
+          <div className="max-w-2xl border-t border-line px-4 py-4">
+            <NewQuoteForm companies={companies} />
+          </div>
+        </details>
+      ) : null}
 
       <Tabs
         items={[

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { EmptyState, PageHeader } from "@/components/ui";
-import { requireAdmin } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { AUDIT_PAGE_SIZE, listAudit } from "@/lib/data";
 import { one, type SearchParams } from "@/lib/urls";
 import { getWorkspace } from "@/lib/workspace";
@@ -9,7 +9,7 @@ import { getWorkspace } from "@/lib/workspace";
 export const metadata: Metadata = { title: "Audit log" };
 
 export default async function AuditPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const admin = await requireAdmin();
+  const admin = await requireCan("audit");
   const requested = Number(one((await searchParams).page) ?? "1");
   const page = Number.isInteger(requested) && requested >= 1 && requested <= 10000 ? requested : 1;
   const [rows, ws] = await Promise.all([listAudit(admin, page), getWorkspace()]);

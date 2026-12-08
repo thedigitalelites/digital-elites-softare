@@ -5,18 +5,21 @@ import { deleteInvoiceAction, deletePaymentAction, issueInvoiceAction, voidInvoi
 import { InvoiceForm, PaymentForm, PrintButton } from "@/components/finance-forms";
 import { DocumentSheet, InvoiceStatePill, sheetFrom, sheetTo } from "@/components/finance-ui";
 import { ActionButton, ConfirmButton } from "@/components/forms";
-import { requireFinance } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { balanceDue, documentNumber, invoiceState } from "@/lib/finance";
 import { getInvoice, listBillableCompanies, listProjectOptions } from "@/lib/finance-data";
 import { formatDate, formatMinutes } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { isUuid } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { Editable, ViewOnlyNote } from "@/components/ui";
+import { can } from "@/lib/access";
+import { Attachments } from "@/components/attachments";
 
 export const metadata: Metadata = { title: "Invoice" };
 
 export default async function InvoicePage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requireFinance();
+  const user = await requireCan("invoices");
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const [found, ws, { today }] = await Promise.all([getInvoice(user, id), getWorkspace(), getToday()]);
@@ -57,6 +60,8 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
 
   return (
     <div className="max-w-6xl print:max-w-none">
+      {can(user, "invoices", "edit") ? null : <ViewOnlyNote what="this invoice" />}
+      <Editable when={can(user, "invoices", "edit")}>
       <div className="print:hidden">
         <p className="mb-2">
           <Link href="/finance" className="link">
@@ -187,6 +192,13 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
           </aside>
         </div>
       )}
+      </Editable>
+      <section className="mt-10 max-w-3xl print:hidden" aria-labelledby="invoice-files">
+        <h2 id="invoice-files" className="section-title mb-2">
+          Files
+        </h2>
+        <Attachments user={user} entity="invoice" entityId={invoice.id} />
+      </section>
     </div>
   );
 }

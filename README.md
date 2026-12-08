@@ -3,20 +3,64 @@
 An own-branded workspace for running an agency: sales, projects, time, finance and the team's own records,
 all on one foundation. Built with Next.js 16, TypeScript and PostgreSQL.
 
-Four milestones are in: the shared foundation with the Projects module, then Sales, Finance and Employee.
+Five milestones are in: the shared foundation with the Projects module, then Sales, Finance and Employee, and
+the go-live foundation (invitations, two-factor sign-in, roles, notifications, email, files, backups and hosting).
 
 ## What works now
 
-**Foundation**
+**Accounts and security**
 
 - First-run setup that creates the workspace and its owner
 - Sign-in with hashed passwords, server-side sessions, lockout after repeated failures
-- Four roles: owner, admin, member, client
-- Team admin: add people with a temporary password, change roles, deactivate, reset passwords
-- Branding: workspace name, brand colour and logo, editable in Admin > Settings
-- Audit log of every change and sign-in
-- In-app inbox for assignments and comments
-- Search across tasks, projects and clients, including task numbers such as `WEB-12`
+- **Invitations by email.** An admin enters a name, email and role; the person gets a link that works once,
+  for 72 hours, and chooses their own password. Nobody is ever sent a password.
+- **Password reset by email**, with a link that works once for 60 minutes. Resetting signs the person out everywhere.
+- **Two-factor sign-in** with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password and
+  the like), plus ten one-time recovery codes. It is required for the owner, admins and every role that reaches
+  Finance or People records, and optional for everyone else. An admin can reset someone's set-up.
+- **Roles.** Eleven built-in roles (see "Roles and permissions" below). An admin can copy any of them and
+  adjust the copy: one tick per area and action, and a "see money" switch where an area holds amounts.
+- **Money is held back on the server.** A role without "see money" does not receive amounts at all: not in
+  pages, not in the data behind them, not in search and not in exports.
+- Audit log of every change and sign-in, including every change to a role and to who holds it
+
+**Notifications**
+
+- One inbox with read and unread, a filter per module, and "mark all as read"
+- Each person chooses, per kind of event, whether it reaches them in the app, by email (straight away or in
+  a daily digest at a time they pick) and as a browser push
+- Quiet hours per person, 22:00 to 08:00 in their own time zone unless they change them. Nothing is emailed
+  or pushed during quiet hours; it arrives when they end. The inbox in the app always updates.
+- Daily reminders: tasks due tomorrow, tasks that became overdue, invoices that passed their due date
+
+**Email**
+
+- Sent through a provider behind a small adapter. Resend is the first one; a "file" driver writes emails to a
+  folder for development.
+- Two streams with separate sender addresses: transactional (invitations, notifications) and marketing
+  (campaigns, used by a later milestone)
+- A sending-domain screen that lists the SPF, DKIM and DMARC records to add, with a button that checks them
+- Branded templates: logo or name, the brand colour, a footer with the business address, and a plain-text copy
+- Every email is logged, on the Email page and on the record of the person it went to. The text of an email
+  is not kept after it is sent.
+- Bounces and spam complaints reported by the provider put the address on a do-not-email list
+
+**Files**
+
+- Attach files to a task, project, client, deal, invoice or employee record: drop them in or choose them
+- Kept in a private S3-compatible bucket (Cloudflare R2, Backblaze B2 or Amazon S3). Every download goes
+  through a signed link that expires after five minutes.
+- Images preview in the page; PDFs open in a new tab; everything else is downloaded
+- Uploading a file with the same name keeps the earlier version
+- 100 MB per file unless an admin changes the limit
+- An optional Google Drive folder link on clients and projects
+
+**Backups and hosting**
+
+- A background worker beside the app sends email, raises reminders and takes a backup of the database every night
+- Backups are kept for 30 days, and Sunday's is also kept for 6 months, in a bucket away from the server
+- One command restores a backup into a staging copy and checks it against the figures saved with the backup
+- Docker Compose files for the whole thing: app, worker, PostgreSQL and an HTTPS proxy, with a staging copy
 
 **Projects**
 
@@ -27,6 +71,7 @@ Four milestones are in: the shared foundation with the Projects module, then Sal
 - Time tracking: one running timer per person, manual entries, billable flag, weekly timesheet
 - Time budget per project, with tracked time against it
 - My tasks, and a home page with the week at a glance
+- Search across tasks, projects and clients, including task numbers such as `WEB-12`
 
 **Sales**
 
@@ -40,8 +85,6 @@ Four milestones are in: the shared foundation with the Projects module, then Sal
 - Reports: pipeline by stage, forecast by month, win rate, results by owner, lead sources, reasons deals were lost
 - CSV import for leads and contacts; CSV export for deals, leads and contacts
 - Custom fields on deals, contacts and leads
-- Sales access per person: owners and admins always have it, a member only when it is switched on for them on
-  the Team page. Without it the Sales pages, prospects, deal values and contract values do not exist for that person.
 
 **Finance**
 
@@ -51,12 +94,10 @@ Four milestones are in: the shared foundation with the Projects module, then Sal
   locked: they can be paid or voided, not edited.
 - Payments recorded by hand, including part payments; overdue and part-paid states are worked out for you
 - A print layout for quotes and invoices: "Print or save as PDF" gives a clean document
-- Expense claims from anyone on the team, approved or rejected by finance. Nobody but the owner can approve
-  their own.
+- Expense claims from anyone on the team, approved or rejected by a role that may approve expenses. Nobody but
+  the owner can approve their own.
 - Reports: who owes what by age, invoiced and received by month, profit by project (income less time cost
   and approved expenses), expenses by category; CSV exports of invoices, payments and expenses for the accountant
-- Finance access per person, switched on from the Team page like Sales. Quotes are open to Sales or Finance;
-  turning a quote into an invoice needs Finance.
 - Business details, tax name and rate, payment terms, number prefixes and the invoice footer are set in
   Admin > Finance settings.
 
@@ -72,60 +113,95 @@ Four milestones are in: the shared foundation with the Projects module, then Sal
 - Attendance: check in and check out from the app, one open check-in per person, monthly totals; HR can
   correct or delete an entry
 - Checklists for people joining and leaving, built from templates and ticked off on the person's record
-- Pay records with a start date for each change, seen only by the person and by HR
+- Pay records with a start date for each change, seen only by the person and by roles with pay access
 - Reports: headcount by department and employment type, leave taken and left, attendance this month; CSV
   exports of the team list and a year of leave
-- People access per person, switched on from the Team page like Sales and Finance. It is the "HR" in this
-  list. Kinds of leave, the working week, public holidays and checklist templates are set in
+- "HR" in this list means a role with the employee, pay and leave permissions: Owner and Ops / Finance / HR
+  out of the box. Kinds of leave, the working week, public holidays and checklist templates are set in
   Admin > People settings.
 
 **Client portal**
 
 - Client users sign in to a separate portal and see only their own client's shared projects
-- Clients see the invoices issued to them, with what is still owed, and can print them. Drafts and void
-  invoices are never shown.
+- A Client admin sees the invoices issued to their company, with what is still owed, and can print them. A
+  Client member sees projects only. Drafts and void invoices are never shown.
 - A project is private until someone turns on sharing; individual tasks can be hidden
-- The portal shows progress, task names, statuses and due dates. It never shows descriptions, comments, time
-  or team members.
+- The portal shows progress, task names, statuses and due dates. It never shows descriptions, comments, time,
+  files or team members.
+
+## Roles and permissions
+
+Admin > Roles lists them. The built-in roles follow the table in section 11 of the specification:
+
+| Role | In short |
+| --- | --- |
+| Owner | Everything |
+| Admin | Everything except pay and approving leave; reads finance reports and the audit log |
+| Ops / Finance / HR | Runs invoices, expenses, finance reports, employee records, pay and leave; reads the rest |
+| External accountant | Reads clients, invoices, expenses and finance reports; exports pay |
+| Sales lead | Runs contacts, deals and quotes with money; reads projects and invoices |
+| Sales rep | Works contacts, deals and quotes with deal values; reads clients without money |
+| Delivery lead | Runs projects; reads contacts, the pipeline and clients, all without money |
+| Delivery member | Works on projects and tasks; reads clients without money |
+| Freelancer | Own expenses only, until access to a single project is built |
+| Client admin | The client's portal, with invoices |
+| Client member | The client's portal, projects only |
+
+- Built-in roles cannot be edited. Copy one, name the copy, tick what it may do, and give it to people on the
+  Team page. A change applies from each person's next click.
+- Permissions are per area (projects, contacts, deals, quotes, client record, invoices, expenses, finance
+  reports, employee records, pay, leave, settings, audit log) and per action (view, create, edit, delete,
+  approve, export). "See money" is a separate switch on deals and on the client record; invoices, quotes,
+  expenses, finance reports and pay are money by nature, so viewing them means seeing amounts.
+- Only admin roles can change settings, only the owner can create or hand out admin roles, and nobody can
+  change the role they hold themselves.
+- Not built yet: limiting a role to "assigned to me", "my team" or "one project". Until it is, a role that
+  can see an area sees all of it, and the Delivery member role is given no contacts rather than everyone's.
 
 ## Not built yet
 
-These are in the scope document and planned for later milestones:
+These are in the specification and planned for later milestones:
 
-- Rule builder (automations), approvals, recurring tasks, task and project templates, dependencies
-- Gantt, timeline and workload views; custom dashboards
-- Email: invitations, notifications and password reset by email (an admin resets passwords for now). New
-  leads and assignments arrive in the in-app inbox.
+- Record-level scope (assigned, team, one project), private projects, a session list with "sign out
+  everywhere" on demand, Google sign-in
+- Rule builder (automations), a REST API and webhooks, the integrations page
+- Task checklists, mentions, dependencies, recurring tasks, templates, QA approval, Gantt and workload views,
+  ClickUp import
+- The Client Hub (requests, approvals, client conversations) and Messaging. Notification events for these
+  exist in the catalog and are hidden until their module is built.
 - Sending quotes and invoices by email. For now, save the PDF and send it yourself, then mark it sent.
 - Recurring retainer invoices, vendor bills, online card payments and credit notes
 - One tax rate per document, added on top of the subtotal. Tax per line and tax-inclusive prices are not built.
 - More than one currency. Everything uses the workspace currency from Admin > Settings.
-- Private projects and per-project membership (every team member can see every project)
-- Deal-level permissions (everyone with Sales access can see and edit every deal)
-- Single sign-on and two-factor authentication
-- File attachments
-- ClickUp import
+- Marketing email: campaigns, sequences and unsubscribe handling. The marketing stream and its sender address
+  are in place for them.
+- Files on messages (there are no messages yet), virus scanning of uploads, an embedded PDF viewer
 - Payroll: working out pay, deductions and tax, and payslips. Pay records are for reference only.
-- Leave that carries over or builds up month by month. Each kind of leave has one allowance per calendar year,
-  the same for everyone, and a request counts against the year it starts in.
-- Employee documents (contracts, ID copies), performance reviews, an organisation chart and shift rotas
-- Attendance by location, device or biometric reader. A check-in records only who and when.
+- Leave that carries over or builds up month by month
+- Error tracking (Sentry) and uptime monitoring are not wired in. `/api/health` is there for a monitor to call.
+- Redis and a socket server are not part of the Docker set-up yet. The worker reads its queue from PostgreSQL;
+  both arrive with the features that need them.
 
 ## Run it locally
 
-You need Node.js 22 or newer and PostgreSQL 14 or newer.
+You need Node.js 22 or newer and PostgreSQL 14 or newer. For backups you also need `pg_dump` and `pg_restore`
+on the PATH, the same major version as the server or newer.
 
 ```bash
-cp .env.example .env          # then set DATABASE_URL
+cp .env.example .env          # then set DATABASE_URL and APP_SECRET
 npm install
 npm run db:migrate            # creates the tables
 npm run dev                   # http://localhost:3000
+npm run worker                # in a second terminal: email, reminders, backups
 ```
 
-Open the app and it takes you to the setup page, where you create the workspace and your owner account.
+Open the app and it takes you to the setup page, where you create the workspace and your owner account. The
+owner is asked to set up two-factor sign-in straight away, so have an authenticator app ready.
 
-After pulling a newer version, run `npm install` and `npm run db:migrate` again. Migrations only add to the
-database; existing data is kept.
+Without an email provider the suite still works: invitation and reset links are shown on screen for you to
+pass on yourself. To see emails during development, set `EMAIL_PROVIDER=file` and read them in `.mail/`.
+
+After pulling a newer version, run `npm install` and `npm run db:migrate` again. Migrations keep existing data.
 
 To look around with sample data instead, run this against an **empty** database before opening the app:
 
@@ -135,40 +211,116 @@ npm run db:seed
 
 It prints the demo sign-ins. The seed refuses to run if any user already exists.
 
-## Run it with Docker
+### Upgrading from milestone 4
+
+`npm run db:migrate` moves everyone to a role: owners and admins keep theirs, a member who had Finance or
+People access becomes Ops / Finance / HR, a member who had Sales access becomes a Sales rep, every other member
+a Delivery member, and client users become Client admins. Two things to check on the Team page afterwards:
+
+- A Sales rep has no access to Projects, as the specification's table says. Someone who did both needs a
+  different role, or a copy of one with Projects ticked.
+- Admins no longer see pay or approve leave. Give that work to someone with the Ops / Finance / HR role.
+
+Owners, admins and anyone with a Finance or People role are asked to set up two-factor sign-in at their next
+sign-in. Existing passwords keep working.
+
+## Going live with Docker Compose
+
+`docker-compose.yml` runs everything on one server: the app, the worker, PostgreSQL and Caddy, which serves
+HTTPS and renews its own certificates. The Compose file is checked with `docker compose config`, but the
+containers have not been started in the environment the suite was built in, so treat the first start as a test.
+
+1. **A server and two DNS records.** Point `suite.yourdomain` at the server, and `suite-staging.yourdomain`
+   if you want the staging copy. Open ports 80 and 443.
+2. **Two private buckets** at Cloudflare R2, Backblaze B2 or Amazon S3: one for files, one for backups. Keep
+   the backup bucket in a different account or region from the server. Switch on versioning for the files bucket.
+3. **An email provider account** (Resend), an API key, and a webhook pointing at
+   `https://suite.yourdomain/api/webhooks/email` for the delivered, bounced and complained events.
+4. **`.env`**, copied from `.env.example`: `POSTGRES_PASSWORD`, `APP_DOMAIN`, `APP_SECRET`
+   (`openssl rand -hex 32`, and keep a copy somewhere safe), the `S3_` and `BACKUP_S3_` settings, `RESEND_API_KEY`
+   and `RESEND_WEBHOOK_SECRET`.
+5. **Start it:** `docker compose up -d --build`. Open the address, create the workspace, set up two-factor.
+6. **Email:** in Admin > Email, enter the sender addresses and the sending domain (use a subdomain such as
+   `mail.yourdomain`), add the DNS records it lists at your DNS provider, press Check records, then send
+   yourself a test.
+7. **Check Admin > Files and backups:** the worker shows as running, file storage and backup storage show
+   their buckets, and "Back up now" produces a backup within seconds.
+8. **Rehearse a restore** (next section) before real data goes in, and again every quarter.
+
+To update: `git pull`, then `docker compose up -d --build`. Migrations run before the new version starts.
+
+### Staging and restoring a backup
+
+Staging is a second copy of the app with its own database, on the same server, switched on with a profile.
+It sends no email, takes no backups and keeps its files apart from production.
 
 ```bash
-echo "POSTGRES_PASSWORD=ChooseALongRandomValue" >> .env
-docker compose up --build
+docker compose --profile staging up -d --build      # start staging on STAGING_DOMAIN
+docker compose stop staging-app                     # before restoring into it
+docker compose run --rm worker npm run backup:restore
+docker compose --profile staging up -d              # start it again and sign in to look
 ```
 
-This starts PostgreSQL, applies the migrations and serves the app on port 3000. Use only letters and digits in
-the password, because it is placed inside the database connection address.
+`backup:restore` downloads the newest nightly backup, checks its checksum, restores it into the staging
+database, then compares the number of rows in the main tables and the migrations applied with the figures
+saved beside the backup. It ends with `RESTORE OK` or says what differs. It refuses to restore over the
+live database. To restore a particular night, add `-- --key daily/tde-2026-12-08.dump`; to restore somewhere
+else, add `-- --to postgres://…`.
 
-The Docker files were written with the app but could not be exercised in the environment it was built in, so
-treat the first `docker compose up` as a test.
+Sign-ins on staging are the same as production at the time of the backup, two-factor included, because
+staging uses the same `APP_SECRET`. Files attached in production are not in the database backup: they stay
+in the files bucket, and staging shows their names without being able to open them.
+
+**If production is lost:** start a new server with the same `.env`, then, before starting the app:
+
+```bash
+docker compose up -d db
+docker compose run --rm worker npm run backup:restore -- --to postgres://tde:<password>@db:5432/tde_suite --allow-live
+docker compose up -d
+```
+
+`--allow-live` is the only way the script will write over the live database. Use it for this and nothing else.
+
+## Environment variables
+
+`.env.example` lists every one with a note. The ones that matter most:
+
+| Variable | What it is for |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection (built for you under Docker Compose) |
+| `APP_SECRET` | Encrypts two-factor secrets and signs file links. Required in production. Losing it means everyone sets up two-factor again. |
+| `APP_URL` / `APP_DOMAIN` | The public address, used in email links |
+| `EMAIL_PROVIDER`, `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `EMAIL_FROM` | Email. Leave unset to show links on screen instead. |
+| `FILES_DRIVER`, `S3_*` | Where attached files are kept |
+| `BACKUP_DRIVER`, `BACKUP_S3_*`, `BACKUP_HOUR` | Where backups go, and when (02:00 workspace time by default) |
+| `STAGING_DATABASE_URL` | Where `backup:restore` restores to |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Browser push. Make a key pair with `npm run push:keys`. Without them push is simply not offered. |
 
 ## Production notes
 
 - **Serve it over HTTPS.** Session cookies are marked `Secure` in production, so sign-in will not work over
-  plain `http://` on anything other than `localhost`. For a first look on a private network you can set
-  `SESSION_COOKIE_SECURE=false`; do not leave it that way.
-- **Behind a reverse proxy**, forward the original `Host` (or `X-Forwarded-Host`) header. Server Actions
-  compare it with the request origin and reject mismatches.
-- `npm run build` then `npm start` runs the production server. The Docker image uses the self-contained
-  build instead (`BUILD_STANDALONE=1`).
-- Run `npm run db:migrate` on every deploy, before starting the new version.
-- Back up the PostgreSQL database. Everything the app knows lives there.
+  plain `http://` on anything other than `localhost`. The Compose set-up does this for you.
+- **Behind your own reverse proxy**, forward the original `Host` (or `X-Forwarded-Host`) header. Server Actions
+  and uploads compare it with the request origin and reject mismatches. Allow request bodies as large as the
+  upload limit.
+- Without Docker: `npm run build`, `npm run db:migrate`, then `npm start` and `npm run worker` as two
+  long-running processes. Email, reminders and backups stop when the worker stops; Admin > Files and backups
+  shows when it was last seen.
+- **Keep the repository private.** The specification asks for it, and the deploy files name your set-up.
+- `.github/dependabot.yml` asks GitHub to propose dependency updates weekly. Switch on Dependabot alerts in the
+  repository's settings to be told about security advisories.
 - There is no Content-Security-Policy header yet. Add one at the proxy or in `next.config.ts` before exposing
   the app to the public internet.
+- A locked-out owner (phone and recovery codes both lost) is reset from the server:
+  `npm run auth:reset-2fa -- owner@yourdomain`.
 
 ## The public enquiry form
 
 Sales can take enquiries straight from your website. Turn the form on in Admin > Sales settings, then link to
 `/enquiry` on the app's address from your site's contact page or buttons. Each submission becomes a lead and
-notifies everyone with Sales access.
+notifies everyone whose role covers leads.
 
-- It is the only page that works without signing in, and its address returns a not-found page while the form is off.
+- It works without signing in, and its address returns a not-found page while the form is off.
 - It accepts a name, email, phone, company and message, and nothing else.
 - A sender is limited to 3 submissions in 10 minutes, and the form to 60 an hour in total. Behind a reverse
   proxy, make sure the proxy sets `X-Forwarded-For`, or every visitor counts as the same sender.
@@ -178,10 +330,12 @@ notifies everyone with Sales access.
 
 The default palette is taken from thedigitalelites.com: green `#04EA86` on white with near-black text, set in
 Inter Tight. Every green in the interface is derived from one brand colour, so changing it in
-Admin > Settings re-themes the app; text on the brand colour switches between black and white for contrast.
+Admin > Settings re-themes the app and its emails; text on the brand colour switches between black and white
+for contrast.
 
 To show the logo instead of the wordmark, either paste its `https://` address into Admin > Settings, or copy the
-file into `public/brand/` and enter the path, for example `/brand/logo.webp`.
+file into `public/brand/` and enter the path, for example `/brand/logo.webp`. Emails show the logo only when
+its address is `https://`.
 
 `NEXT_PUBLIC_APP_NAME` sets the name used on the sign-in page and in browser tabs.
 
@@ -191,71 +345,105 @@ file into `public/brand/` and enter the path, for example `/brand/logo.webp`.
 | --- | --- |
 | `npm run dev` | Development server |
 | `npm run build` / `npm start` | Production build and server |
+| `npm run worker` | The background worker. `npm run worker -- --once all` runs every job once and exits. |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | Generates route types, then runs the TypeScript compiler |
 | `npm test` | Unit tests (Vitest) |
+| `e2e/run.sh` | Browser walkthroughs (see below) |
 | `npm run db:generate` | Writes a new SQL migration after `src/db/schema.ts` changes |
 | `npm run db:migrate` | Applies migrations to `DATABASE_URL` |
 | `npm run db:seed` | Demo data, on an empty database only |
+| `npm run backup:now` | Takes a backup now |
+| `npm run backup:restore` | Restores the newest backup into the staging database and checks it |
+| `npm run push:keys` | Makes a key pair for browser push |
+| `npm run auth:reset-2fa -- <email>` | Removes one person's two-factor set-up from the server |
+
+## Walkthroughs
+
+`e2e/` holds scripted browser walkthroughs, one per milestone, that click through the app the way a person
+would and check what comes back. `06-go-live.mjs` covers each "done when" line of milestone 5.
+
+```bash
+npx playwright install chromium                                   # once
+export E2E_DATABASE_URL=postgres://postgres:postgres@localhost:5432/tde_e2e
+e2e/run.sh                                                        # build, then all six
+e2e/run.sh 06                                                     # only milestone 5
+```
+
+Each run drops and recreates the database named in `E2E_DATABASE_URL` and a second one with `_staging` added,
+and refuses any name that does not end in `_e2e`. It starts the app and the worker on port 3100 with the file
+email driver and local file and backup folders under `e2e/.out`, so nothing leaves the machine. Two-factor
+codes are worked out from the key shown on the set-up page, the way an authenticator app does it.
 
 ## How the code is organised
 
 ```
-drizzle/              SQL migrations (generated, committed)
-scripts/              migrate and seed
+drizzle/              SQL migrations (generated, committed), one per milestone
+scripts/              migrate, seed, the worker, restore, and the two-factor reset
+deploy/Caddyfile      the HTTPS proxy's configuration
+e2e/                  browser walkthroughs
 src/db/               schema and database client
-src/lib/access.ts     permission rules (pure, unit-tested)
-src/lib/auth.ts       sessions and the requireUser / requireStaff / requireSales / requirePeople / requireAdmin guards
+src/lib/permissions.ts  areas, actions, built-in roles, can() and seesMoney() (pure, unit-tested)
+src/lib/access.ts     the rules built on them: who may see a project, manage a person, edit a role
+src/lib/auth.ts       sessions and the requireUser / requireStaff / requireCan / requireClientUser guards
+src/lib/totp.ts, secret.ts, tokens.ts   two-factor codes, encryption and signing, single-use links
 src/lib/data.ts       read queries for projects, tasks, time and clients; applies the access rules itself
-src/lib/sales-data.ts read queries for Sales; every one refuses without Sales access
-src/lib/sales.ts, money.ts, csv.ts   Sales rules, money and CSV handling (pure, unit-tested)
-src/lib/finance-data.ts  read queries for Finance, quotes, expenses and the client's own invoices
-src/lib/finance.ts    document numbers, line and tax arithmetic, invoice states, ageing (pure, unit-tested)
-src/lib/people-data.ts   read queries for the Employee module; each decides what the viewer may see of a person
-src/lib/people.ts     working days, leave balances, who may decide a request, tenure (pure, unit-tested)
+src/lib/sales-data.ts, finance-data.ts, people-data.ts   read queries per module; each checks the role and
+                      leaves money out for roles without it
+src/lib/notifications.ts, notify.ts   the event catalog, quiet hours and digest timing; raising a notification
+src/lib/email/        templates, the provider adapter, the outbox, the webhook reader, the domain check
+src/lib/files.ts, storage/   file names and types; the S3 and local stores with signed links
+src/lib/backup-plan.ts  which backups to keep, and the manifest check
+src/jobs/             what the worker runs: notification emails, digests, reminders, clean-up, backup
 src/actions/          every write, as Server Actions; each one starts with a guard and ends with an audit entry
-src/actions/enquiry.ts  the one action that needs no sign-in: the public enquiry form
+src/app/api/          file upload and download, the email webhook, the health check
 src/components/       interface pieces; files marked "use client" run in the browser
-src/app/(app)/        the team's app; Sales under (app)/sales, Finance under (app)/finance, quotes, expenses,
-                      and the Employee module under (app)/people, leave and attendance
+src/app/(app)/        the team's app
 src/app/portal/       the client portal
-src/app/enquiry/      the public enquiry form
-src/app/login, setup, account
+src/app/login, forgot, reset, invite, setup, account
 ```
 
 Conventions worth keeping as the suite grows:
 
-- Reads go through `src/lib/data.ts`, writes through `src/actions/`. Pages do not query the database directly.
-- Every action validates its input with Zod, checks the role, writes an audit entry, then calls `refresh()`.
+- Reads go through the `*-data.ts` files, writes through `src/actions/`. Pages do not query the database directly.
+- Every action validates its input with Zod, checks the role with `requireCan(area, action)`, writes an audit
+  entry, then calls `refresh()`.
+- **Money is removed where the data is read**, not where it is shown. A function that returns records with
+  amounts takes the reader and returns `null` for amounts they may not see. Pages only decide how to show a
+  missing amount.
+- An email or notification is written to its table in the same transaction as the change that causes it; the
+  worker sends it. Nothing is sent from a request.
 - Calendar dates are `YYYY-MM-DD` strings and "today" comes from the workspace time zone, never the server's.
 - Money is stored as whole minor units (cents) and only formatted for display, so sums never drift.
-  Quantities are stored in hundredths and tax rates in basis points for the same reason. Leave is stored in
-  half days.
-- A document's totals are computed on the server from its lines and stored with it. The totals shown while
-  typing are a preview.
 - The app runs with Next.js Cache Components. Pages read the session behind a `loading.tsx` boundary, layouts
   keep their dynamic parts inside `<Suspense>`, and server components never read the clock before a database
   call. `AGENTS.md` points to the framework docs that explain why.
 
 ## Security summary
 
-- Passwords: bcrypt, cost 12, minimum 10 characters. Temporary passwords must be changed at first sign-in.
-- Sessions: random 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie; only its SHA-256 hash is stored.
-  Changing or resetting a password, or deactivating an account, ends that person's sessions.
-- Accounts lock for 15 minutes after 5 failed sign-ins, and the error is the same for unknown emails.
-- Client users are confined to `/portal`; every query for project data checks the client account and the
-  sharing flags.
-- Sales data is behind its own guard on every page, query, action and export. To anyone without Sales access
-  those addresses answer "not found".
-- Finance data is guarded the same way. Client users can read only invoices issued to their own company.
-- Each person's hourly cost is visible on the Team page to admins only, and is left out of the audit log.
-- Employee records are layered. Everyone on the team sees the directory. A person also sees their own private
-  contact details, leave, checklists and pay. Their manager also sees their leave. People access sees
-  everything, and only People access sees HR notes. Pay amounts are left out of the audit log, and pay and
-  private contact details are left out of the CSV exports.
-- CSV exports neutralise cells that a spreadsheet would run as formulas, so an enquiry cannot plant one.
-- Imports accept CSV files up to 500 KB and 2,000 rows, and report every row they skip.
-- Response headers: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a strict referrer policy.
+- Passwords: bcrypt, cost 12, minimum 10 characters. Invitation, reset and sign-in links are random 256-bit
+  tokens; only their SHA-256 hash is stored, each works once, and a newer link cancels the older one.
+- Two-factor: time-based codes (RFC 6238). The secret is encrypted in the database with a key derived from
+  `APP_SECRET`. A code cannot be used twice. Recovery codes are stored hashed and work once each.
+- Sessions: random 256-bit token in an `HttpOnly`, `SameSite=Lax`, `Secure` cookie; only its hash is stored.
+  Changing or resetting a password, deactivating an account or resetting two-factor ends that person's sessions.
+- Accounts lock for 15 minutes after 5 failed passwords or codes, and the error is the same for unknown emails.
+  Password reset answers the same whether or not the address has an account, and sends one link per address
+  every two minutes at most.
+- Every page, query, action, export and file link checks the role on the server. An address a role may not
+  open answers "not found".
+- Money fields are left out of responses for roles without them. Pay amounts and hourly cost are left out of
+  the audit log, search and the CSV exports.
+- Client users are confined to `/portal`; every query for their data checks the client account and the
+  sharing flags. They cannot open files.
+- Files: the type is taken from the file's extension, not from what the browser claims; only images and PDF
+  are ever shown in the browser, everything else is downloaded; names are cleaned; links are signed, expire
+  after five minutes and are refused if altered.
+- The email webhook accepts only requests signed with the provider's secret and less than five minutes old.
+- Uploads and Server Actions reject requests from other origins.
+- CSV exports neutralise cells that a spreadsheet would run as formulas.
+- Response headers: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a strict referrer policy,
+  and `Strict-Transport-Security` from the proxy.
 
-`npm audit` reports four moderate advisories, all in the esbuild copy bundled with `drizzle-kit`. That tool
-only runs on a developer machine to generate migrations and is not part of the deployed app.
+`npm audit --omit=dev` reports nothing for what is deployed. `npm audit` also lists moderate advisories in the
+esbuild copy bundled with `drizzle-kit`, which only runs on a developer machine to generate migrations.

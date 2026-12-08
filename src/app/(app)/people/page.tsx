@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Avatar, EmptyState, PageHeader } from "@/components/ui";
-import { canUsePeople } from "@/lib/access";
+import { can } from "@/lib/access";
 import { requireStaff } from "@/lib/auth";
 import { EMPLOYMENT_LABEL } from "@/lib/people";
 import { listDirectory } from "@/lib/people-data";
@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "People" };
 
 export default async function PeoplePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const user = await requireStaff();
-  const hr = canUsePeople(user);
+  const hr = can(user, "employees");
   const showInactive = hr && one((await searchParams).inactive) === "1";
   const people = await listDirectory(user, { includeInactive: showInactive });
 
@@ -26,9 +26,11 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
             <Link href={showInactive ? "/people" : "/people?inactive=1"} className="btn btn-ghost">
               {showInactive ? "Hide people who left" : "Show people who left"}
             </Link>
-            <Link href="/people/reports" className="btn btn-ghost">
-              Reports
-            </Link>
+            {can(user, "leave") ? (
+              <Link href="/people/reports" className="btn btn-ghost">
+                Reports
+              </Link>
+            ) : null}
           </>
         ) : null}
       </PageHeader>

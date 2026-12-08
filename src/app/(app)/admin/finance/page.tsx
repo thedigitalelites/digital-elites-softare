@@ -2,19 +2,22 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FinanceSettingsForm } from "@/components/finance-forms";
-import { PageHeader } from "@/components/ui";
-import { requireAdmin } from "@/lib/auth";
+import { Editable, PageHeader, ViewOnlyNote } from "@/components/ui";
+import { requireCan } from "@/lib/auth";
 import { documentNumber } from "@/lib/finance";
 import { getWorkspace } from "@/lib/workspace";
+import { can } from "@/lib/access";
 
 export const metadata: Metadata = { title: "Finance settings" };
 
 export default async function FinanceSettingsPage() {
-  await requireAdmin();
+  const user = await requireCan("settings");
   const ws = await getWorkspace();
   if (!ws) notFound();
   return (
     <div className="max-w-4xl">
+      {can(user, "settings", "edit") ? null : <ViewOnlyNote what="these settings" />}
+      <Editable when={can(user, "settings", "edit")}>
       <PageHeader
         title="Finance settings"
         description="Your business details as they appear on quotes and invoices, and the defaults new documents start with."
@@ -44,13 +47,14 @@ export default async function FinanceSettingsPage() {
           <Link href="/admin/settings" className="link">
             Settings
           </Link>
-          . Finance access and each person&apos;s hourly cost are on the{" "}
+          . Who works with invoices is decided by each person&apos;s role, and their hourly cost is set, on the{" "}
           <Link href="/admin/team" className="link">
             Team
           </Link>{" "}
           page.
         </p>
       </div>
+      </Editable>
     </div>
   );
 }

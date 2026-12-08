@@ -16,6 +16,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+import type { Permissions } from "@/lib/permissions";
 
 export const roleEnum = pgEnum("role", ["owner", "admin", "member", "client"]);
 export const projectStatusEnum = pgEnum("project_status", [
@@ -75,8 +76,61 @@ export const workspace = pgTable("workspace", {
   defaultHourlyRate: bigint("default_hourly_rate", { mode: "number" }).notNull().default(0),
   /** Days that are not working days, as weekday numbers where 0 is Sunday. Leave is not counted on them. */
   weekendDays: jsonb("weekend_days").$type<number[]>().notNull().default([0, 6]),
+  // Email. The provider's API key lives in the environment, never here.
+  /** Name people see as the sender, e.g. "The Digital Elites". Empty uses the workspace name. */
+  emailFromName: text("email_from_name").notNull().default(""),
+  /** Sender address for invites, notifications and documents (the transactional stream). */
+  emailFromAddress: text("email_from_address").notNull().default(""),
+  /** Sender address for campaigns and sequences (the marketing stream). Kept apart so one cannot hurt the other. */
+  emailMarketingAddress: text("email_marketing_address").notNull().default(""),
+  emailReplyTo: text("email_reply_to").notNull().default(""),
+  /** The sending domain registered with the provider, its provider id and the DNS records to publish. */
+  emailDomain: text("email_domain").notNull().default(""),
+  emailDomainId: text("email_domain_id").notNull().default(""),
+  emailDomainRecords: jsonb("email_domain_records").$type<DnsRecord[]>().notNull().default([]),
+  emailDomainCheckedAt: timestamp("email_domain_checked_at", { withTimezone: true }),
+  /** Largest file anyone may upload, in megabytes. */
+  maxUploadMb: integer("max_upload_mb").notNull().default(100),
   createdAt: createdAt(),
 });
+
+/** A DNS record the sending domain needs, with the result of the last check. */
+export type DnsRecord = {
+  purpose: "SPF" | "DKIM" | "DMARC" | "Return path" | "Tracking";
+  type: "TXT" | "MX" | "CNAME";
+  /** Full host name, e.g. resend._domainkey.example.com */
+  host: string;
+  value: string;
+  priority?: number;
+  /** "ok", "missing" or "different", from the last check. Undefined before the first check. */
+  status?: "ok" | "missing" | "different";
+  found?: string;
+};
+
+/**
+ * A role is a named set of permissions. Built-in roles have a key and take
+ * their permissions from code (src/lib/permissions.ts); custom roles are
+ * copies with their own grants stored here.
+ */
+export const roles = pgTable(
+  "roles",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Set for built-in roles only: owner, admin, sales_rep and so on. */
+    key: text("key").unique(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    /** The broad kind of account: decides the app or the portal, and who may manage whom. */
+    kind: roleEnum("kind").notNull(),
+    permissions: jsonb("permissions").$type<Permissions>().notNull().default({}),
+    /** Key of the built-in role a custom role was copied from. */
+    basedOn: text("based_on"),
+    createdBy: uuid("created_by"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("roles_name_unique").on(sql`lower(${t.name})`)],
+);
 
 export const clients = pgTable("clients", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -92,6 +146,8 @@ export const clients = pgTable("clients", {
   billingAddress: text("billing_address").notNull().default(""),
   billingEmail: text("billing_email").notNull().default(""),
   taxId: text("tax_id").notNull().default(""),
+  /** Optional link to the client's Google Drive folder. */
+  driveUrl: text("drive_url").notNull().default(""),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   createdBy: uuid("created_by"),
   createdAt: createdAt(),
@@ -104,25 +160,42 @@ export const users = pgTable(
     email: text("email").notNull(),
     name: text("name").notNull(),
     passwordHash: text("password_hash").notNull(),
+    /** The kind of the person's role, copied from it so queries can tell team from client users. */
     role: roleEnum("role").notNull().default("member"),
+    /** What the person may do. See src/lib/permissions.ts. */
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => roles.id, { onDelete: "restrict" }),
     /** Set only for users with the client role: the client account they belong to. */
     clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
     isActive: boolean("is_active").notNull().default(true),
-    /** Lets a member use the Sales module. Owners and admins always can. */
-    salesAccess: boolean("sales_access").notNull().default(false),
-    /** Lets a member use the Finance module. Owners and admins always can. */
-    financeAccess: boolean("finance_access").notNull().default(false),
-    /** Lets a member do HR work: employee records, leave decisions, attendance and pay records. */
-    peopleAccess: boolean("people_access").notNull().default(false),
     /** What an hour of this person's time costs the business, in minor units. Used for project profit. */
     costRate: bigint("cost_rate", { mode: "number" }),
     mustChangePassword: boolean("must_change_password").notNull().default(false),
+    /** Null while an invited person has not chosen a password yet. */
+    passwordSetAt: timestamp("password_set_at", { withTimezone: true }),
     failedLogins: integer("failed_logins").notNull().default(0),
     lockedUntil: timestamp("locked_until", { withTimezone: true }),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    // Two-factor sign-in with an authenticator app.
+    /** The shared secret, encrypted with the app secret. Set while setting up, kept once confirmed. */
+    totpSecret: text("totp_secret"),
+    totpEnabledAt: timestamp("totp_enabled_at", { withTimezone: true }),
+    /** The last 30-second step a code was accepted for, so a code cannot be used twice. */
+    totpLastStep: bigint("totp_last_step", { mode: "number" }),
+    // Notifications.
+    /** The person's own time zone. Null uses the workspace time zone. */
+    timezone: text("timezone"),
+    quietHoursOn: boolean("quiet_hours_on").notNull().default(true),
+    /** Quiet hours as minutes after midnight in the person's time zone. Default 22:00 to 08:00. */
+    quietStart: integer("quiet_start").notNull().default(1320),
+    quietEnd: integer("quiet_end").notNull().default(480),
+    /** When the daily digest email goes out, as minutes after midnight in the person's time zone. */
+    digestTime: integer("digest_time").notNull().default(540),
+    lastDigestOn: date("last_digest_on"),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("users_email_unique").on(sql`lower(${t.email})`)],
+  (t) => [uniqueIndex("users_email_unique").on(sql`lower(${t.email})`), index("users_role_id_idx").on(t.roleId)],
 );
 
 export const sessions = pgTable(
@@ -159,6 +232,8 @@ export const projects = pgTable(
     hourlyRate: bigint("hourly_rate", { mode: "number" }),
     /** Off by default: nothing reaches the client portal until someone shares the project. */
     clientVisible: boolean("client_visible").notNull().default(false),
+    /** Optional link to the project's Google Drive folder. */
+    driveUrl: text("drive_url").notNull().default(""),
     taskSeq: integer("task_seq").notNull().default(0),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
@@ -317,13 +392,29 @@ export const notifications = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+    /** The event type, e.g. assigned or approval_needed. See src/lib/notifications.ts. */
     kind: text("kind").notNull(),
+    /** Which part of the suite it came from, for the inbox filter. */
+    module: text("module").notNull().default("projects"),
     title: text("title").notNull(),
     link: text("link").notNull(),
     readAt: timestamp("read_at", { withTimezone: true }),
+    /** False when the person turned the in-app channel off for this event; the row then only drives email or push. */
+    inApp: boolean("in_app").notNull().default(true),
+    /** "instant" or "digest" when the person wants this by email; null for none. */
+    emailMode: text("email_mode"),
+    emailDoneAt: timestamp("email_done_at", { withTimezone: true }),
+    /** True when the person wants a browser push for this. */
+    push: boolean("push").notNull().default(false),
+    pushDoneAt: timestamp("push_done_at", { withTimezone: true }),
+    /** Instant email and push wait until this time, which is the end of the person's quiet hours when they are in them. */
+    deliverAfter: timestamp("deliver_after", { withTimezone: true }).notNull().defaultNow(),
     createdAt: createdAt(),
   },
-  (t) => [index("notifications_user_idx").on(t.userId, t.readAt)],
+  (t) => [
+    index("notifications_user_idx").on(t.userId, t.readAt),
+    index("notifications_pending_email_idx").on(t.deliverAfter).where(sql`${t.emailMode} is not null and ${t.emailDoneAt} is null`),
+  ],
 );
 
 // Sales ----------------------------------------------------------------------
@@ -748,6 +839,188 @@ export const compensation = pgTable(
   (t) => [index("compensation_user_idx").on(t.userId, t.effectiveDate)],
 );
 
+// Go-live foundation -----------------------------------------------------------
+
+/**
+ * Single-use links and sign-in steps: an invitation, a password reset, or the
+ * wait between a correct password and the two-factor code. Only the SHA-256 of
+ * the token is stored.
+ */
+export const authTokens = pgTable(
+  "auth_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** invite, reset or mfa */
+    kind: text("kind").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdBy: uuid("created_by"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("auth_tokens_user_idx").on(t.userId, t.kind)],
+);
+
+/** One-time codes for signing in when the authenticator app is not to hand. Stored hashed. */
+export const recoveryCodes = pgTable(
+  "recovery_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("recovery_codes_user_idx").on(t.userId)],
+);
+
+/** How one person wants to hear about one kind of event. Missing rows use the event's defaults. */
+export const notificationPrefs = pgTable(
+  "notification_prefs",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    event: text("event").notNull(),
+    inApp: boolean("in_app").notNull().default(true),
+    /** off, instant or digest */
+    email: text("email").notNull().default("off"),
+    push: boolean("push").notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.event] })],
+);
+
+/** A browser that agreed to receive push notifications for a person. */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("user_agent").notNull().default(""),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (t) => [index("push_subscriptions_user_idx").on(t.userId)],
+);
+
+/**
+ * Every email the suite sends. A row is written in the same transaction as the
+ * change that causes it, and the worker sends it. The body is kept only until
+ * the email is sent; what remains is the log shown on the related record.
+ */
+export const emailMessages = pgTable(
+  "email_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** transactional or marketing */
+    stream: text("stream").notNull().default("transactional"),
+    /** invite, password_reset, notification, digest, test and so on. */
+    template: text("template").notNull(),
+    toAddress: text("to_address").notNull(),
+    toName: text("to_name").notNull().default(""),
+    subject: text("subject").notNull(),
+    html: text("html"),
+    text: text("text"),
+    /** queued, sent, delivered, failed, bounced, complained or suppressed */
+    status: text("status").notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    lastError: text("last_error"),
+    providerId: text("provider_id"),
+    /** The record the email is about, so it can be listed there. */
+    entityType: text("entity_type"),
+    entityId: text("entity_id"),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    createdBy: uuid("created_by"),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("email_messages_due_idx").on(t.nextAttemptAt).where(sql`${t.status} = 'queued'`),
+    index("email_messages_entity_idx").on(t.entityType, t.entityId),
+    index("email_messages_provider_idx").on(t.providerId),
+    index("email_messages_created_idx").on(t.createdAt),
+  ],
+);
+
+/** Addresses the suite will not email: they bounced, complained, or were added by hand. */
+export const emailSuppressions = pgTable("email_suppressions", {
+  address: text("address").primaryKey(),
+  /** bounce, complaint or manual */
+  reason: text("reason").notNull(),
+  detail: text("detail").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * A file attached to a record. The bytes live in object storage under
+ * `storageKey`; this row decides who may fetch them. Uploading the same name
+ * to the same record again adds a version and keeps the old one.
+ */
+export const files = pgTable(
+  "files",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** task, project, client, deal, employee or invoice */
+    entityType: text("entity_type").notNull(),
+    entityId: uuid("entity_id").notNull(),
+    name: text("name").notNull(),
+    version: integer("version").notNull().default(1),
+    size: bigint("size", { mode: "number" }).notNull(),
+    contentType: text("content_type").notNull(),
+    storageKey: text("storage_key").notNull().unique(),
+    sha256: text("sha256").notNull(),
+    uploadedBy: uuid("uploaded_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("files_entity_idx").on(t.entityType, t.entityId),
+    uniqueIndex("files_version_unique").on(t.entityType, t.entityId, sql`lower(${t.name})`, t.version),
+  ],
+);
+
+/** One row per backup attempt, so the last good backup is visible in the app. */
+export const backupRuns = pgTable(
+  "backup_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** running, ok or failed */
+    status: text("status").notNull().default("running"),
+    location: text("location").notNull().default(""),
+    sizeBytes: bigint("size_bytes", { mode: "number" }),
+    sha256: text("sha256"),
+    error: text("error"),
+    /** What pruning removed, for the record. */
+    pruned: integer("pruned").notNull().default(0),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [index("backup_runs_started_idx").on(t.startedAt)],
+);
+
+/** Lets the worker run each scheduled job once per period, even after a restart or with two workers. */
+export const jobRuns = pgTable(
+  "job_runs",
+  {
+    job: text("job").notNull(),
+    /** The period the run covers, e.g. 2026-12-08 for a daily job. */
+    period: text("period").notNull(),
+    ranAt: timestamp("ran_at", { withTimezone: true }).notNull().defaultNow(),
+    detail: text("detail").notNull().default(""),
+  },
+  (t) => [primaryKey({ columns: [t.job, t.period] })],
+);
+
 export type Role = (typeof roleEnum.enumValues)[number];
 export type ProjectStatus = (typeof projectStatusEnum.enumValues)[number];
 export type StatusCategory = (typeof statusCategoryEnum.enumValues)[number];
@@ -767,3 +1040,5 @@ export type EmploymentType = (typeof employmentTypeEnum.enumValues)[number];
 export type LeaveStatus = (typeof leaveStatusEnum.enumValues)[number];
 export type ChecklistKind = (typeof checklistKindEnum.enumValues)[number];
 export type PayPeriod = (typeof payPeriodEnum.enumValues)[number];
+export type RoleRow = typeof roles.$inferSelect;
+export type FileRow = typeof files.$inferSelect;

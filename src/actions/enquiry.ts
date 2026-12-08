@@ -1,12 +1,14 @@
 "use server";
 
 import { createHash } from "node:crypto";
-import { and, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
+import { eq, gte, lt, sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import { z } from "zod";
 import { db } from "@/db/client";
-import { intakeHits, leads, users, workspace } from "@/db/schema";
+import { intakeHits, leads, workspace } from "@/db/schema";
+import { can } from "@/lib/access";
 import { audit, notify } from "@/lib/audit";
+import { activeUserIdsWhere } from "@/lib/role-data";
 import { fail, firstIssue, formValues, zEmail, zName, type FormState } from "@/lib/forms";
 import { WEB_FORM_SOURCE } from "@/lib/sales";
 
@@ -65,12 +67,9 @@ export async function submitEnquiryAction(_prev: FormState, formData: FormData):
       { actorId: null, action: "lead.enquiry", entityType: "lead", entityId: lead.id, summary: `A website enquiry arrived from ${input.name}` },
       tx,
     );
-    const team = await tx
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.isActive, true), or(inArray(users.role, ["owner", "admin"]), and(eq(users.role, "member"), eq(users.salesAccess, true)))));
+    const team = await activeUserIdsWhere((role) => can(role, "contacts"), tx);
     await notify(
-      { userIds: team.map((u) => u.id), actorId: null, kind: "lead", title: `New website enquiry from ${input.name}`, link: `/sales/leads/${lead.id}` },
+      { userIds: team, actorId: null, event: "lead_assigned", module: "sales", title: `New website enquiry from ${input.name}`, link: `/sales/leads/${lead.id}` },
       tx,
     );
   });

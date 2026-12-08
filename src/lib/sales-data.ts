@@ -21,7 +21,8 @@ import {
   type DealStatus,
   type LeadStatus,
 } from "@/db/schema";
-import { canUseSales } from "./access";
+import { assertCan, can, canUseSales, seesMoney } from "./access";
+import { roleIdsWhere } from "./role-data";
 import type { SessionUser } from "./auth";
 import { addDays, escapeLike } from "./format";
 import { weighted } from "./money";
@@ -29,8 +30,9 @@ import { bucketForecast, forecastMonths, winRate, type CustomFieldDef } from "./
 
 const count = sql<number>`count(*)::int`;
 
+/** For the lists shared by the pipeline, the contact pages and the Sales settings: stages, fields and pickers. */
 function assertSales(user: SessionUser): void {
-  if (!canUseSales(user)) throw new Error("Sales access is required.");
+  if (!canUseSales(user) && !can(user, "settings")) throw new Error("Sales access is required.");
 }
 
 // Settings -------------------------------------------------------------------
@@ -101,15 +103,12 @@ export async function listContactOptions(user: SessionUser) {
 /** Team members who can use Sales, for owner pickers. */
 export async function listSalesPeople(user: SessionUser) {
   assertSales(user);
+  const roleIds = await roleIdsWhere(canUseSales);
+  if (roleIds.length === 0) return [];
   return db
     .select({ id: users.id, name: users.name })
     .from(users)
-    .where(
-      and(
-        eq(users.isActive, true),
-        or(inArray(users.role, ["owner", "admin"]), and(eq(users.role, "member"), eq(users.salesAccess, true))),
-      ),
-    )
+    .where(and(eq(users.isActive, true), inArray(users.roleId, roleIds)))
     .orderBy(asc(users.name));
 }
 
@@ -125,8 +124,18 @@ export type DealFilters = {
 
 export type DealRow = Awaited<ReturnType<typeof listDeals>>[number];
 
+/**
+ * Deals for people whose role opens the pipeline. The value of each deal is
+ * returned only to roles that may see money there; for everyone else it is null.
+ */
 export async function listDeals(user: SessionUser, filters: DealFilters = {}) {
-  assertSales(user);
+  assertCan(user, "deals");
+  const money = seesMoney(user, "deals");
+  const rows = await queryDeals(filters);
+  return rows.map((row) => ({ ...row, amount: money ? row.amount : null }));
+}
+
+async function queryDeals(filters: DealFilters = {}) {
   const owner = alias(users, "owner");
   const nextDue = db
     .select({ dealId: activities.dealId, due: sql<string>`min(${activities.dueDate})`.as("due") })
@@ -186,7 +195,7 @@ export async function listDeals(user: SessionUser, filters: DealFilters = {}) {
 }
 
 export async function getDeal(user: SessionUser, id: string) {
-  assertSales(user);
+  assertCan(user, "deals");
   const owner = alias(users, "owner");
   const [deal] = await db
     .select({
@@ -226,7 +235,8 @@ export async function getDeal(user: SessionUser, id: string) {
     .leftJoin(projects, eq(deals.projectId, projects.id))
     .where(eq(deals.id, id))
     .limit(1);
-  return deal ?? null;
+  if (!deal) return null;
+  return { ...deal, amount: seesMoney(user, "deals") ? deal.amount : null };
 }
 
 // Activities -----------------------------------------------------------------
@@ -329,7 +339,7 @@ export async function listFollowUps(user: SessionUser, opts: { ownerId?: string 
 export type LeadRow = Awaited<ReturnType<typeof listLeads>>[number];
 
 export async function listLeads(user: SessionUser, opts: { status?: LeadStatus | "all" } = {}) {
-  assertSales(user);
+  assertCan(user, "contacts");
   const status = opts.status ?? "all";
   return db
     .select({
@@ -355,7 +365,7 @@ export async function listLeads(user: SessionUser, opts: { status?: LeadStatus |
 }
 
 export async function countLeadsByStatus(user: SessionUser): Promise<Record<LeadStatus, number>> {
-  assertSales(user);
+  assertCan(user, "contacts");
   const rows = await db.select({ status: leads.status, n: count }).from(leads).groupBy(leads.status);
   const out: Record<LeadStatus, number> = { new: 0, working: 0, converted: 0, disqualified: 0 };
   for (const row of rows) out[row.status] = row.n;
@@ -364,13 +374,13 @@ export async function countLeadsByStatus(user: SessionUser): Promise<Record<Lead
 
 /** New leads waiting for someone, for the navigation badge. Zero for people without Sales access. */
 export async function countNewLeads(user: SessionUser): Promise<number> {
-  if (!canUseSales(user)) return 0;
+  if (!can(user, "contacts")) return 0;
   const [row] = await db.select({ n: count }).from(leads).where(eq(leads.status, "new"));
   return row?.n ?? 0;
 }
 
 export async function getLead(user: SessionUser, id: string) {
-  assertSales(user);
+  assertCan(user, "contacts");
   const [lead] = await db
     .select({
       id: leads.id,
@@ -408,7 +418,7 @@ export async function listContacts(
   user: SessionUser,
   opts: { q?: string; clientId?: string; includeArchived?: boolean } = {},
 ) {
-  assertSales(user);
+  assertCan(user, "contacts");
   const q = opts.q?.trim().slice(0, 100);
   const pattern = q ? `%${escapeLike(q)}%` : null;
   return db
@@ -444,7 +454,7 @@ export async function listContacts(
 }
 
 export async function getContact(user: SessionUser, id: string) {
-  assertSales(user);
+  assertCan(user, "contacts");
   const [contact] = await db
     .select({
       id: contacts.id,
@@ -471,15 +481,18 @@ export async function getContact(user: SessionUser, id: string) {
 const REPORT_DAYS = 90;
 
 export async function getSalesReport(user: SessionUser, today: string) {
-  assertSales(user);
+  assertCan(user, "deals");
+  // Counts and rates are for everyone who sees the pipeline. Every amount is zeroed, and `money`
+  // is false, for roles that may not see money there; the page then leaves the money columns out.
+  const money = seesMoney(user, "deals");
   const since = new Date(`${addDays(today, -REPORT_DAYS)}T00:00:00Z`);
   const [stages, open, closed, leadRows] = await Promise.all([
     listStages(user),
-    listDeals(user, { status: "open" }),
+    queryDeals({ status: "open" }).then((rows) => (money ? rows : rows.map((r) => ({ ...r, amount: 0 })))),
     db
       .select({
         status: deals.status,
-        amount: deals.amount,
+        amount: money ? deals.amount : sql<number>`0`.mapWith(Number),
         lostReason: deals.lostReason,
         ownerId: deals.ownerId,
         days: sql<number>`greatest(0, extract(epoch from (${deals.closedAt} - ${deals.createdAt})) / 86400)::float`,
@@ -553,6 +566,7 @@ export async function getSalesReport(user: SessionUser, today: string) {
   }
 
   return {
+    money,
     days: REPORT_DAYS,
     openCount: open.length,
     openTotal,
@@ -563,7 +577,7 @@ export async function getSalesReport(user: SessionUser, today: string) {
     wonTotal,
     lostCount: lost.length,
     winRate: winRate(won.length, lost.length),
-    averageWon: won.length > 0 ? Math.round(wonTotal / won.length) : null,
+    averageWon: money && won.length > 0 ? Math.round(wonTotal / won.length) : null,
     averageDaysToWin: won.length > 0 ? Math.round(won.reduce((sum, d) => sum + d.days, 0) / won.length) : null,
     owners: [...owners.values()].sort((a, b) => b.openWeighted - a.openWeighted || a.name.localeCompare(b.name)),
     lostReasons: [...lostReasons.entries()].map(([reason, v]) => ({ reason, ...v })).sort((a, b) => b.count - a.count),
@@ -578,15 +592,19 @@ export async function searchSales(user: SessionUser, query: string) {
   if (!canUseSales(user) || q.length < 2) return { deals: [], contacts: [], leads: [] };
   const pattern = `%${escapeLike(q)}%`;
   const [dealRows, contactRows, leadRows] = await Promise.all([
-    listDeals(user, { status: "all", q }).then((rows) => rows.slice(0, 15)),
-    db
+    can(user, "deals") ? listDeals(user, { status: "all", q }).then((rows) => rows.slice(0, 15)) : [],
+    !can(user, "contacts")
+      ? []
+      : db
       .select({ id: contacts.id, name: contacts.name, clientName: clients.name })
       .from(contacts)
       .leftJoin(clients, eq(contacts.clientId, clients.id))
       .where(and(isNull(contacts.archivedAt), or(ilike(contacts.name, pattern), ilike(contacts.email, pattern))))
       .orderBy(asc(contacts.name))
       .limit(10),
-    db
+    !can(user, "contacts")
+      ? []
+      : db
       .select({ id: leads.id, name: leads.name, companyName: leads.companyName, status: leads.status })
       .from(leads)
       .where(or(ilike(leads.name, pattern), ilike(leads.companyName, pattern), ilike(leads.email, pattern)))

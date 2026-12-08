@@ -1,6 +1,6 @@
-import { canUseSales } from "@/lib/access";
+import { can, seesMoney } from "@/lib/access";
 import { audit } from "@/lib/audit";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isReady } from "@/lib/auth";
 import { toCsv, type CsvCell } from "@/lib/csv";
 import { DEAL_STATUS_LABEL, LEAD_STATUS_LABEL, customValueText, dealRef, type CustomFieldDef } from "@/lib/sales";
 import { listContacts, listCustomFields, listDeals, listLeads } from "@/lib/sales-data";
@@ -10,11 +10,15 @@ import type { CustomValues } from "@/db/schema";
 const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : "");
 const custom = (defs: CustomFieldDef[], values: CustomValues): CsvCell[] => defs.map((def) => customValueText(def, values[def.id]));
 
-/** CSV downloads of deals, leads and contacts, for people with Sales access only. */
+/**
+ * CSV downloads of deals, leads and contacts, for roles that may export them.
+ * The deal value column is left out for roles that may not see money on deals.
+ */
 export async function GET(_request: Request, { params }: { params: Promise<{ kind: string }> }) {
   const user = await getCurrentUser();
-  if (!user || user.mustChangePassword || !canUseSales(user)) return new Response("Not found", { status: 404 });
   const { kind } = await params;
+  const area = kind === "deals" ? "deals" : kind === "leads" || kind === "contacts" ? "contacts" : null;
+  if (!user || !isReady(user) || !area || !can(user, area, "export")) return new Response("Not found", { status: 404 });
 
   let rows: CsvCell[][];
   if (kind === "deals") {
@@ -23,8 +27,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ kin
       listCustomFields(user, { entity: "deal" }),
       getWorkspace(),
     ]);
+    const money = seesMoney(user, "deals");
     rows = [
-      ["Deal", "Name", "Company", "Contact", "Stage", "Status", "Value", "Currency", "Expected close", "Closed", "Owner", "Source", "Lost reason", "Created", ...defs.map((d) => d.label)],
+      ["Deal", "Name", "Company", "Contact", "Stage", "Status", ...(money ? ["Value", "Currency"] : []), "Expected close", "Closed", "Owner", "Source", "Lost reason", "Created", ...defs.map((d) => d.label)],
       ...deals.map((d) => [
         dealRef(d.number),
         d.title,
@@ -32,8 +37,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ kin
         d.contactName,
         d.stageName,
         DEAL_STATUS_LABEL[d.status],
-        d.amount / 100,
-        ws?.currency ?? "",
+        ...(money ? [(d.amount ?? 0) / 100, ws?.currency ?? ""] : []),
         d.expectedCloseDate,
         day(d.closedAt),
         d.ownerName,

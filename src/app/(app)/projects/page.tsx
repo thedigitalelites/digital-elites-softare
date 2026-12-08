@@ -2,15 +2,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ProjectCreateForm } from "@/components/project-forms";
 import { DueDate, EmptyState, PageHeader, Progress, ProjectStatusPill } from "@/components/ui";
-import { requireStaff } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { listClients, listProjects } from "@/lib/data";
 import { one, type SearchParams } from "@/lib/urls";
 import { getToday } from "@/lib/workspace";
+import { can } from "@/lib/access";
 
 export const metadata: Metadata = { title: "Projects" };
 
 export default async function ProjectsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const user = await requireStaff();
+  const user = await requireCan("projects");
   const sp = await searchParams;
   const showArchived = one(sp.archived) === "1";
   const [projects, clients, { today }] = await Promise.all([
@@ -27,12 +28,14 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
         </Link>
       </PageHeader>
 
-      <details className="mb-6 rounded-xl border border-line-strong" open={projects.length === 0}>
-        <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Create a project</summary>
-        <div className="max-w-2xl border-t border-line px-4 py-4">
-          <ProjectCreateForm clients={clients.map((c) => ({ id: c.id, name: c.name }))} />
-        </div>
-      </details>
+      {can(user, "projects", "create") ? (
+        <details className="mb-6 rounded-xl border border-line-strong" open={projects.length === 0}>
+          <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Create a project</summary>
+          <div className="max-w-2xl border-t border-line px-4 py-4">
+            <ProjectCreateForm clients={clients.map((c) => ({ id: c.id, name: c.name }))} />
+          </div>
+        </details>
+      ) : null}
 
       {projects.length === 0 ? (
         <EmptyState title="No projects yet">

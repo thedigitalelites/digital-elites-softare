@@ -3,10 +3,10 @@ import Form from "next/form";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { LogoutButton } from "@/components/auth-forms";
-import { MobileNav, SideNav, TimerWidget } from "@/components/shell";
+import { MobileNav, SideNav, TimerWidget, type NavAccess } from "@/components/shell";
 import { Avatar, Wordmark } from "@/components/ui";
-import { canUseFinance, canUseSales, isAdmin } from "@/lib/access";
-import { requireStaff } from "@/lib/auth";
+import { can } from "@/lib/access";
+import { requireStaff, type SessionUser } from "@/lib/auth";
 import { countUnread, getRunningTimer } from "@/lib/data";
 import { countPendingExpenses } from "@/lib/finance-data";
 import { countLeaveToDecide } from "@/lib/people-data";
@@ -27,6 +27,20 @@ async function Brand() {
   return <Wordmark name={ws?.name ?? appName} />;
 }
 
+function navAccess(user: SessionUser): NavAccess {
+  return {
+    projects: can(user, "projects"),
+    clients: can(user, "clients"),
+    deals: can(user, "deals"),
+    contacts: can(user, "contacts"),
+    quotes: can(user, "quotes"),
+    invoices: can(user, "invoices"),
+    financeReports: can(user, "finance_reports"),
+    settings: can(user, "settings"),
+    audit: can(user, "audit"),
+  };
+}
+
 async function Navigation() {
   const user = await requireStaff();
   const [unread, newLeads, pendingExpenses, leaveToDecide] = await Promise.all([
@@ -37,9 +51,7 @@ async function Navigation() {
   ]);
   return (
     <SideNav
-      admin={isAdmin(user.role)}
-      sales={canUseSales(user)}
-      finance={canUseFinance(user)}
+      access={navAccess(user)}
       unread={unread}
       newLeads={newLeads}
       pendingExpenses={pendingExpenses}
@@ -50,13 +62,13 @@ async function Navigation() {
 
 async function MobileNavigation() {
   const user = await requireStaff();
-  return <MobileNav admin={isAdmin(user.role)} sales={canUseSales(user)} finance={canUseFinance(user)} />;
+  return <MobileNav access={navAccess(user)} />;
 }
 
 /** Right side of the top bar: running timer and the signed-in person. */
 async function TopBarUser() {
   const user = await requireStaff();
-  const timer = await getRunningTimer(user.id);
+  const timer = can(user, "projects") ? await getRunningTimer(user.id) : null;
   return (
     <>
       {timer ? (

@@ -2,7 +2,6 @@
 
 import { Check } from "lucide-react";
 import { useId, useState } from "react";
-import { setPeopleAccessAction } from "@/actions/admin";
 import {
   addCompensationAction,
   addHolidayAction,
@@ -31,7 +30,7 @@ import {
   allowanceText,
 } from "@/lib/people";
 import { ActionForm, useServerAction } from "./forms";
-import { Field, Switch } from "./sales-forms";
+import { Field } from "./sales-forms";
 
 type Option = { id: string; name: string };
 
@@ -92,7 +91,7 @@ export function EmploymentForm({
           <input id={`${id}-end`} name="endDate" type="date" className="input" defaultValue={person.endDate ?? ""} />
         </Field>
       </div>
-      <Field label="HR notes" htmlFor={`${id}-notes`} hint="Seen only by people with People access, never by the employee.">
+      <Field label="HR notes" htmlFor={`${id}-notes`} hint="Seen only by people whose role manages employee records, never by the employee.">
         <textarea id={`${id}-notes`} name="hrNotes" className="textarea" rows={3} maxLength={5000} defaultValue={person.hrNotes} />
       </Field>
     </ActionForm>
@@ -383,8 +382,4 @@ export function CompensationForm({ userId, today, currency }: { userId: string; 
       </div>
     </ActionForm>
   );
-}
-
-export function PeopleAccessSwitch({ userId, name, allowed }: { userId: string; name: string; allowed: boolean }) {
-  return <Switch on={allowed} label={`People access for ${name}`} action={setPeopleAccessAction.bind(null, userId)} />;
 }

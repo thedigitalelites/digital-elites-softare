@@ -1,6 +1,6 @@
-import { canUseFinance } from "@/lib/access";
+import { can } from "@/lib/access";
 import { audit } from "@/lib/audit";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isReady } from "@/lib/auth";
 import { toCsv, type CsvCell } from "@/lib/csv";
 import { EXPENSE_STATUS_LABEL, INVOICE_STATE_LABEL, balanceDue, documentNumber, invoiceState } from "@/lib/finance";
 import { exportFinance } from "@/lib/finance-data";
@@ -9,9 +9,9 @@ import { getToday, getWorkspace } from "@/lib/workspace";
 /** CSV downloads for the accountant: issued invoices, payments and expenses. Finance access only. */
 export async function GET(_request: Request, { params }: { params: Promise<{ kind: string }> }) {
   const user = await getCurrentUser();
-  if (!user || user.mustChangePassword || !canUseFinance(user)) return new Response("Not found", { status: 404 });
   const { kind } = await params;
   if (kind !== "invoices" && kind !== "payments" && kind !== "expenses") return new Response("Not found", { status: 404 });
+  if (!user || !isReady(user) || !can(user, kind === "expenses" ? "expenses" : "invoices", "export")) return new Response("Not found", { status: 404 });
   const [data, ws, { today }] = await Promise.all([exportFinance(user, kind), getWorkspace(), getToday()]);
   const prefix = ws?.invoicePrefix ?? "INV-";
   const currency = ws?.currency ?? "";

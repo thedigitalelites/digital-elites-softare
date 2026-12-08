@@ -5,8 +5,9 @@ import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { db } from "@/db/client";
-import { sessions, users, type Role } from "@/db/schema";
-import { canUseFinance, canUsePeople, canUseQuotes, canUseSales, isAdmin, isStaff } from "./access";
+import { roles, sessions, users, type Role } from "@/db/schema";
+import { can, isStaff } from "./access";
+import { permissionsOf, requiresTwoFactor, type Action, type Area, type Permissions } from "./permissions";
 
 export const SESSION_COOKIE = "tde_session";
 const SESSION_DAYS = 30;
@@ -15,19 +16,25 @@ export type SessionUser = {
   id: string;
   name: string;
   email: string;
+  /** The kind of the person's role: owner, admin, member or client. */
   role: Role;
+  roleId: string;
+  roleName: string;
   clientId: string | null;
-  salesAccess: boolean;
-  financeAccess: boolean;
-  peopleAccess: boolean;
+  permissions: Permissions;
   mustChangePassword: boolean;
+  twoFactorOn: boolean;
+  /** True when the role requires two-factor sign-in and it has not been set up yet. */
+  mustSetUpTwoFactor: boolean;
+  /** The person's own time zone, or null to use the workspace's. */
+  timezone: string | null;
 };
 
-function hashToken(token: string): string {
+export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-function cookieSecure(): boolean {
+export function cookieSecure(): boolean {
   if (process.env.SESSION_COOKIE_SECURE === "false") return false;
   return process.env.NODE_ENV === "production";
 }
@@ -61,8 +68,10 @@ export async function destroyAllSessions(userId: string): Promise<void> {
 }
 
 /**
- * The signed-in user, or null. Deduplicated per request, so layouts, pages
- * and data functions can all call it without extra queries.
+ * The signed-in user with what their role allows, or null. Deduplicated per
+ * request, so layouts, pages and data functions can all call it without extra
+ * queries. Permissions are read on every request, so a role change takes
+ * effect on the person's next click.
  */
 export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
@@ -72,15 +81,19 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
       id: users.id,
       name: users.name,
       email: users.email,
-      role: users.role,
       clientId: users.clientId,
-      salesAccess: users.salesAccess,
-      financeAccess: users.financeAccess,
-      peopleAccess: users.peopleAccess,
       mustChangePassword: users.mustChangePassword,
+      totpEnabledAt: users.totpEnabledAt,
+      timezone: users.timezone,
+      roleId: roles.id,
+      roleKey: roles.key,
+      roleName: roles.name,
+      kind: roles.kind,
+      stored: roles.permissions,
     })
     .from(sessions)
     .innerJoin(users, eq(sessions.userId, users.id))
+    .innerJoin(roles, eq(users.roleId, roles.id))
     .where(
       and(
         eq(sessions.tokenHash, hashToken(token)),
@@ -91,7 +104,24 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
       ),
     )
     .limit(1);
-  return rows[0] ?? null;
+  const row = rows[0];
+  if (!row) return null;
+  const permissions = permissionsOf({ key: row.roleKey, kind: row.kind, permissions: row.stored });
+  const twoFactorOn = row.totpEnabledAt !== null;
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.kind,
+    roleId: row.roleId,
+    roleName: row.roleName,
+    clientId: row.clientId,
+    permissions,
+    mustChangePassword: row.mustChangePassword,
+    twoFactorOn,
+    mustSetUpTwoFactor: !twoFactorOn && requiresTwoFactor({ role: row.kind, permissions }),
+    timezone: row.timezone,
+  };
 });
 
 /** Any signed-in user. Redirects to the login page otherwise. */
@@ -101,56 +131,45 @@ export async function requireUser(): Promise<SessionUser> {
   return user;
 }
 
-/** A team member (owner, admin or member). Client users are sent to their portal. */
+/** False while the person still has to choose a password or set up two-factor sign-in. */
+export function isReady(user: SessionUser): boolean {
+  return !user.mustChangePassword && !user.mustSetUpTwoFactor;
+}
+
+function finishAccountSteps(user: SessionUser): void {
+  if (user.mustChangePassword) redirect("/account");
+  if (user.mustSetUpTwoFactor) redirect("/account/two-factor");
+}
+
+/** A team member. Client users are sent to their portal. */
 export async function requireStaff(): Promise<SessionUser> {
   const user = await requireUser();
-  if (user.mustChangePassword) redirect("/account");
+  finishAccountSteps(user);
   if (!isStaff(user.role)) redirect("/portal");
   return user;
 }
 
-/** An owner or admin. Anyone else gets a 404, so admin pages do not reveal themselves. */
-export async function requireAdmin(): Promise<SessionUser> {
-  const user = await requireStaff();
-  if (!isAdmin(user.role)) notFound();
-  return user;
-}
-
 /**
- * Someone allowed into the Sales module. Anyone else gets a 404, so deal
- * values and prospects do not reveal themselves to the rest of the team.
+ * A team member whose role allows the action in the area. Anyone else gets a
+ * 404, so pages and data they may not use do not reveal themselves.
  */
-export async function requireSales(): Promise<SessionUser> {
+export async function requireCan(area: Area, action: Action = "view"): Promise<SessionUser> {
   const user = await requireStaff();
-  if (!canUseSales(user)) notFound();
+  if (!can(user, area, action)) notFound();
   return user;
 }
 
-/** Someone allowed into the Finance module. Anyone else gets a 404. */
-export async function requireFinance(): Promise<SessionUser> {
+/** A team member allowed at least one of the listed things. */
+export async function requireAnyCan(options: [Area, Action?][]): Promise<SessionUser> {
   const user = await requireStaff();
-  if (!canUseFinance(user)) notFound();
-  return user;
-}
-
-/** Someone with People access, for HR pages. Anyone else gets a 404. */
-export async function requirePeople(): Promise<SessionUser> {
-  const user = await requireStaff();
-  if (!canUsePeople(user)) notFound();
-  return user;
-}
-
-/** Someone who can work with quotes: Sales or Finance access. */
-export async function requireQuotes(): Promise<SessionUser> {
-  const user = await requireStaff();
-  if (!canUseQuotes(user)) notFound();
+  if (!options.some(([area, action]) => can(user, area, action ?? "view"))) notFound();
   return user;
 }
 
 /** A client-portal user. Team members are sent to the main app. */
 export async function requireClientUser(): Promise<SessionUser & { clientId: string }> {
   const user = await requireUser();
-  if (user.mustChangePassword) redirect("/account");
+  finishAccountSteps(user);
   if (isStaff(user.role)) redirect("/");
   if (!user.clientId) notFound();
   return user as SessionUser & { clientId: string };

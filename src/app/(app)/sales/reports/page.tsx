@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Stat, StatRow } from "@/components/sales-ui";
 import { PageHeader } from "@/components/ui";
-import { requireSales } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { formatMoney } from "@/lib/money";
 import type { ForecastBucket } from "@/lib/sales";
 import { getSalesReport } from "@/lib/sales-data";
@@ -36,11 +36,13 @@ function Bar({ value, max, color }: { value: number; max: number; color?: string
 }
 
 export default async function SalesReportsPage() {
-  const user = await requireSales();
+  const user = await requireCan("deals");
   const [{ today }, ws] = await Promise.all([getToday(), getWorkspace()]);
   const report = await getSalesReport(user, today);
   const currency = ws?.currency ?? "USD";
-  const money = (minor: number) => formatMoney(minor, currency);
+  // For roles that may not see money on deals the report arrives with every amount zeroed and
+  // `money` false; each amount then reads "Hidden" and the counts and rates stay.
+  const money = (minor: number) => (report.money ? formatMoney(minor, currency) : "Hidden");
   const stageMax = Math.max(0, ...report.byStage.map((s) => s.total));
   const { forecast } = report;
   const forecastRows: { label: string; bucket: ForecastBucket; muted?: boolean }[] = [
@@ -58,6 +60,7 @@ export default async function SalesReportsPage() {
         title="Sales reports"
         description="Where the pipeline stands today, what is likely to close, and how the last three months went."
       />
+      {report.money ? null : <p className="alert mb-5 bg-canvas text-body">Your role does not include money on deals, so values are hidden. Counts and rates are shown.</p>}
 
       <StatRow>
         <Stat value={money(report.openTotal)} label={`open pipeline, ${report.openCount} ${report.openCount === 1 ? "deal" : "deals"}`} />

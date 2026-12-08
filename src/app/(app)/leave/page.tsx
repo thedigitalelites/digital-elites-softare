@@ -6,7 +6,7 @@ import { LeaveDecision, LeaveRequestForm } from "@/components/people-forms";
 import { Tabs } from "@/components/sales-ui";
 import { EmptyState, PageHeader } from "@/components/ui";
 import type { LeaveStatus } from "@/db/schema";
-import { canUsePeople } from "@/lib/access";
+import { can } from "@/lib/access";
 import { requireStaff } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { LEAVE_STATUS_LABEL, halfDaysText, pickYear } from "@/lib/people";
@@ -25,7 +25,9 @@ const STATUS_STYLE: Record<LeaveStatus, string> = {
 
 export default async function LeavePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const user = await requireStaff();
-  const hr = canUsePeople(user);
+  const hr = can(user, "leave");
+  const approvesAny = can(user, "leave", "approve");
+  const editsAny = can(user, "leave", "edit");
   const query = await searchParams;
   const param = one(query.show);
   const { today } = await getToday();
@@ -49,7 +51,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
       <Tabs
         items={[
           { href: "/leave", label: "Mine", active: scope === "mine" },
-          ...(toDecide > 0 || hr || scope === "decide" ? [{ href: "/leave?show=decide", label: "To approve", active: scope === "decide", count: toDecide }] : []),
+          ...(toDecide > 0 || approvesAny || scope === "decide" ? [{ href: "/leave?show=decide", label: "To approve", active: scope === "decide", count: toDecide }] : []),
           { href: "/leave?show=away", label: "Who is away", active: scope === "away" },
           ...(hr ? [{ href: "/leave?show=all", label: "Everyone", active: scope === "all" }] : []),
         ]}
@@ -154,8 +156,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                   <td className="text-right">
                     {scope === "decide" ? (
                       <LeaveDecision id={r.id} who={r.userName} />
-                    ) : r.status === "pending" || (r.status === "approved" && (hr || r.startDate > today)) ? (
-                      scope === "all" || r.userId === user.id ? (
+                    ) : r.status === "pending" || (r.status === "approved" && (editsAny || r.startDate > today)) ? (
+                      (scope === "all" && editsAny) || r.userId === user.id ? (
                         <ConfirmButton action={cancelLeaveAction.bind(null, r.id)} label="Cancel" confirmLabel="Confirm" className="btn btn-ghost btn-sm text-danger" />
                       ) : null
                     ) : null}

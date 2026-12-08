@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Stat, StatRow } from "@/components/sales-ui";
 import { PageHeader } from "@/components/ui";
-import { requireFinance } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { AGING_BUCKETS, AGING_LABEL } from "@/lib/finance";
 import { getFinanceReport } from "@/lib/finance-data";
 import { formatMinutes } from "@/lib/format";
@@ -29,7 +29,7 @@ function Report({ id, title, note, children }: { id: string; title: string; note
 }
 
 export default async function FinanceReportsPage() {
-  const user = await requireFinance();
+  const user = await requireCan("finance_reports");
   const [{ today }, ws] = await Promise.all([getToday(), getWorkspace()]);
   const report = await getFinanceReport(user, today, ws?.defaultHourlyRate ?? 0);
   const currency = ws?.currency ?? "USD";

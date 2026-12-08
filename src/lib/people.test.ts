@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canUsePeople } from "./access";
+import { builtInRole } from "./permissions";
 import {
   allowanceText,
   canDecideLeave,
@@ -85,28 +85,26 @@ describe("leave amounts", () => {
 
 describe("who decides leave", () => {
   const request = { userId: "emp" };
-  it("lets the manager and people with People access decide", () => {
-    expect(canDecideLeave({ id: "mgr", role: "member" }, request, "mgr")).toBe(true);
-    expect(canDecideLeave({ id: "hr", role: "member", peopleAccess: true }, request, "mgr")).toBe(true);
-    expect(canDecideLeave({ id: "adm", role: "admin" }, request, null)).toBe(true);
+  const hr = builtInRole("ops")!.permissions;
+  const adminPerms = builtInRole("admin")!.permissions;
+  it("lets the manager and roles that may approve leave decide", () => {
+    expect(canDecideLeave({ id: "mgr", role: "member", permissions: {} }, request, "mgr")).toBe(true);
+    expect(canDecideLeave({ id: "hr", role: "member", permissions: hr }, request, "mgr")).toBe(true);
+  });
+
+  it("gives admins no say unless they are the manager, since the Admin role does not approve leave", () => {
+    expect(canDecideLeave({ id: "adm", role: "admin", permissions: adminPerms }, request, null)).toBe(false);
+    expect(canDecideLeave({ id: "adm", role: "admin", permissions: adminPerms }, request, "adm")).toBe(true);
   });
 
   it("refuses colleagues, clients and anyone deciding their own", () => {
-    expect(canDecideLeave({ id: "peer", role: "member" }, request, "mgr")).toBe(false);
-    expect(canDecideLeave({ id: "c", role: "client", peopleAccess: true }, request, "c")).toBe(false);
-    expect(canDecideLeave({ id: "emp", role: "admin" }, request, null)).toBe(false);
-    expect(canDecideLeave({ id: "emp", role: "member", peopleAccess: true }, request, "emp")).toBe(false);
+    expect(canDecideLeave({ id: "peer", role: "member", permissions: {} }, request, "mgr")).toBe(false);
+    expect(canDecideLeave({ id: "c", role: "client", permissions: hr }, request, "c")).toBe(false);
+    expect(canDecideLeave({ id: "emp", role: "member", permissions: hr }, request, "emp")).toBe(false);
   });
 
   it("lets the owner decide their own, having nobody above them", () => {
     expect(canDecideLeave({ id: "emp", role: "owner" }, request, null)).toBe(true);
-  });
-
-  it("gives People access to owners, admins and granted members only", () => {
-    expect(canUsePeople({ role: "owner" })).toBe(true);
-    expect(canUsePeople({ role: "member" })).toBe(false);
-    expect(canUsePeople({ role: "member", peopleAccess: true })).toBe(true);
-    expect(canUsePeople({ role: "client", peopleAccess: true })).toBe(false);
   });
 });
 

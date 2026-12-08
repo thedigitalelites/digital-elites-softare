@@ -5,8 +5,8 @@ import { deleteLeadAction, setLeadStatusAction } from "@/actions/sales";
 import { ActionButton, ConfirmButton } from "@/components/forms";
 import { ActivityForm, ConvertLeadForm, DisqualifyLeadForm, LeadForm } from "@/components/sales-forms";
 import { ActivityTimeline, LeadStatusPill } from "@/components/sales-ui";
-import { isAdmin } from "@/lib/access";
-import { requireSales } from "@/lib/auth";
+import { can } from "@/lib/access";
+import { requireCan } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { dealRef } from "@/lib/sales";
 import {
@@ -19,11 +19,12 @@ import {
 } from "@/lib/sales-data";
 import { isUuid } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { Editable, ViewOnlyNote } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Lead" };
 
 export default async function LeadPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requireSales();
+  const user = await requireCan("contacts");
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const found = await getLead(user, id);
@@ -43,6 +44,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
 
   return (
     <div className="max-w-6xl">
+      {can(user, "contacts", "edit") ? null : <ViewOnlyNote what="this lead" />}
+      <Editable when={can(user, "contacts", "edit")}>
       <p className="mb-2">
         <Link href="/sales/leads" className="link">
           Leads
@@ -133,7 +136,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
             people={people}
             defs={defs}
           />
-          {isAdmin(user.role) ? (
+          {can(user, "contacts", "delete") ? (
             <div className="mt-10 rounded-xl border border-line-strong p-4">
               <h3 className="font-bold text-ink">Delete lead</h3>
               <p className="hint mb-3">For spam and duplicates. Removes the lead and its history. This cannot be undone.</p>
@@ -151,9 +154,10 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               <ActivityForm targetType="lead" targetId={lead.id} people={people} me={user.id} />
             </div>
           ) : null}
-          <ActivityTimeline items={activity} today={today} viewer={{ id: user.id, admin: isAdmin(user.role) }} />
+          <ActivityTimeline items={activity} today={today} viewer={{ id: user.id, admin: can(user, "contacts", "delete") || can(user, "deals", "delete") }} />
         </section>
       </div>
+      </Editable>
     </div>
   );
 }

@@ -8,9 +8,9 @@ import { ListView } from "@/components/list-view";
 import { TableView } from "@/components/table-view";
 import { FilterBar } from "@/components/task-controls";
 import { TaskPanel } from "@/components/task-panel";
-import { DueDate, Progress, ProjectStatusPill } from "@/components/ui";
+import { DueDate, Editable, Progress, ProjectStatusPill } from "@/components/ui";
 import { priorityEnum, type Priority } from "@/db/schema";
-import { requireStaff } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { getProject, getProjectMeta, getProjectTrackedMinutes, listStaff, listTasks } from "@/lib/data";
 import { formatMinutes } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
@@ -23,6 +23,8 @@ import {
   type SearchParams,
 } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
+import { can } from "@/lib/access";
+import { Attachments, DriveLink } from "@/components/attachments";
 
 export const metadata: Metadata = { title: "Project" };
 
@@ -40,7 +42,7 @@ export default async function ProjectPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<SearchParams>;
 }) {
-  const user = await requireStaff();
+  const user = await requireCan("projects");
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   if (!isUuid(id)) notFound();
   const project = await getProject(user, id);
@@ -69,6 +71,7 @@ export default async function ProjectPage({
   const filtered = Boolean(query.assignee || query.priority || query.list || query.q);
   const overBudget = project.budgetMinutes !== null && tracked > project.budgetMinutes;
   const currency = (await getWorkspace())?.currency ?? "USD";
+  const canEdit = can(user, "projects", "edit");
 
   return (
     <>
@@ -114,6 +117,14 @@ export default async function ProjectPage({
         </Link>
       </header>
 
+      <details className="mb-5 rounded-xl border border-line-strong" data-project-files>
+        <summary className="cursor-pointer px-4 py-2.5 font-bold text-ink">Project files{project.driveUrl ? " and Drive folder" : ""}</summary>
+        <div className="border-t border-line px-4 py-4">
+          <Attachments user={user} entity="project" entityId={id} />
+          <DriveLink kind="project" id={id} url={project.driveUrl} canEdit={canEdit && !project.archivedAt} />
+        </div>
+      </details>
+
       <div className="mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-line">
         <nav aria-label="Views" className="flex gap-1">
           {PROJECT_VIEWS.map((v) => {
@@ -140,31 +151,33 @@ export default async function ProjectPage({
         </div>
       </div>
 
-      {view === "list" ? (
-        <ListView projectId={id} projectKey={project.key} statuses={statuses} tasks={tasks} query={query} today={today} listId={listId} />
-      ) : null}
-      {view === "board" ? (
-        <Board projectId={id} projectKey={project.key} statuses={statuses} tasks={tasks} query={query} today={today} listId={listId} />
-      ) : null}
-      {view === "table" ? (
-        <TableView projectId={id} projectKey={project.key} statuses={statuses} lists={lists} tasks={tasks} query={query} today={today} />
-      ) : null}
-      {view === "calendar" ? (
-        <CalendarView projectId={id} statuses={statuses} tasks={tasks} query={query} today={today} weekStartsOn={weekStartsOn} />
-      ) : null}
+      <Editable when={canEdit}>
+        {view === "list" ? (
+          <ListView projectId={id} projectKey={project.key} statuses={statuses} tasks={tasks} query={query} today={today} listId={listId} />
+        ) : null}
+        {view === "board" ? (
+          <Board projectId={id} projectKey={project.key} statuses={statuses} tasks={tasks} query={query} today={today} listId={listId} readOnly={!canEdit} />
+        ) : null}
+        {view === "table" ? (
+          <TableView projectId={id} projectKey={project.key} statuses={statuses} lists={lists} tasks={tasks} query={query} today={today} />
+        ) : null}
+        {view === "calendar" ? (
+          <CalendarView projectId={id} statuses={statuses} tasks={tasks} query={query} today={today} weekStartsOn={weekStartsOn} />
+        ) : null}
 
-      {isUuid(query.task) ? (
-        <TaskPanel
-          user={user}
-          projectId={id}
-          taskId={query.task}
-          query={query}
-          statuses={meta.statuses}
-          lists={meta.lists}
-          projectShared={project.clientVisible}
-          today={today}
-        />
-      ) : null}
+        {isUuid(query.task) ? (
+          <TaskPanel
+            user={user}
+            projectId={id}
+            taskId={query.task}
+            query={query}
+            statuses={meta.statuses}
+            lists={meta.lists}
+            projectShared={project.clientVisible}
+            today={today}
+          />
+        ) : null}
+      </Editable>
     </>
   );
 }

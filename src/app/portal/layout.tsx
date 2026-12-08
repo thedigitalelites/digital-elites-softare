@@ -4,6 +4,7 @@ import { LogoutButton } from "@/components/auth-forms";
 import { Wordmark } from "@/components/ui";
 import { requireClientUser } from "@/lib/auth";
 import { getWorkspace } from "@/lib/workspace";
+import { clientCan } from "@/lib/access";
 
 const appName = process.env.NEXT_PUBLIC_APP_NAME ?? "The Digital Elites";
 
@@ -14,6 +15,17 @@ async function Brand() {
     return <img src={ws.logoUrl} alt={ws.name} className="h-9 w-auto max-w-[11rem] object-contain object-left" />;
   }
   return <Wordmark name={ws?.name ?? appName} />;
+}
+
+/** Shown only to client users whose role includes the invoices issued to their company. */
+async function InvoicesLink() {
+  const user = await requireClientUser();
+  if (!clientCan(user, "invoices")) return null;
+  return (
+    <Link href="/portal/invoices" className="rounded-lg px-3 py-1.5 font-semibold text-body hover:bg-canvas">
+      Invoices
+    </Link>
+  );
 }
 
 async function Account() {
@@ -43,9 +55,9 @@ export default function PortalLayout({ children }: { children: ReactNode }) {
             <Link href="/portal" className="rounded-lg px-3 py-1.5 font-semibold text-body hover:bg-canvas">
               Projects
             </Link>
-            <Link href="/portal/invoices" className="rounded-lg px-3 py-1.5 font-semibold text-body hover:bg-canvas">
-              Invoices
-            </Link>
+            <Suspense fallback={null}>
+              <InvoicesLink />
+            </Suspense>
           </nav>
           <div className="ml-auto flex items-center gap-3">
             <Suspense fallback={null}>

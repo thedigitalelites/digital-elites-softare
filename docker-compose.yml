@@ -1,12 +1,78 @@
-# Runs PostgreSQL, applies migrations, then starts the app on port 3000.
-# Set POSTGRES_PASSWORD in a .env file next to this one before the first run.
+# The Digital Elites suite on one server.
+#
+#   proxy    Caddy. Terminates HTTPS (certificates are issued and renewed
+#            automatically) and is the only service open to the internet.
+#   app      The web app.
+#   worker   Sends email, reminders and digests, and takes the nightly backup.
+#   migrate  Runs once per start, applies database migrations, then exits.
+#   db       PostgreSQL 16.
+#
+# Production:
+#   docker compose up -d --build
+#
+# Staging is a second copy of the app with its own database, on the same
+# server, switched on with a profile. It sends no email, takes no backups and
+# keeps its files apart from production:
+#   docker compose --profile staging up -d --build
+# Restore last night's backup into it and check it:
+#   docker compose stop staging-app
+#   docker compose run --rm worker npm run backup:restore
+#   docker compose --profile staging up -d
+#
+# Copy .env.example to .env, fill it in, and point the DNS records for
+# APP_DOMAIN (and STAGING_DOMAIN) at this server before the first start.
+# The README has the full go-live steps.
+
+name: tde-suite
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://tde:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the env file}@db:5432/tde_suite
+  APP_URL: https://${APP_DOMAIN:?Set APP_DOMAIN in the env file}
+  APP_SECRET: ${APP_SECRET:?Set APP_SECRET in the env file}
+  NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-The Digital Elites}
+  # Email
+  EMAIL_PROVIDER: ${EMAIL_PROVIDER:-}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+  EMAIL_FROM: ${EMAIL_FROM:-}
+  MAIL_DIR: /data/mail
+  # Attached files
+  FILES_DRIVER: ${FILES_DRIVER:-}
+  FILES_DIR: /data/files
+  S3_ENDPOINT: ${S3_ENDPOINT:-}
+  S3_REGION: ${S3_REGION:-auto}
+  S3_BUCKET: ${S3_BUCKET:-}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+  S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-}
+  S3_PREFIX: ${S3_PREFIX:-}
+  # Backups
+  BACKUP_DRIVER: ${BACKUP_DRIVER:-}
+  BACKUP_DIR: /data/backups
+  BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+  BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
+  BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+  BACKUP_S3_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-}
+  BACKUP_S3_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-}
+  BACKUP_S3_FORCE_PATH_STYLE: ${BACKUP_S3_FORCE_PATH_STYLE:-}
+  BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-}
+  BACKUP_HOUR: ${BACKUP_HOUR:-2}
+  REMINDER_HOUR: ${REMINDER_HOUR:-7}
+  # Where "npm run backup:restore" restores to unless told otherwise.
+  STAGING_DATABASE_URL: postgres://tde:${POSTGRES_PASSWORD}@staging-db:5432/tde_suite
+  # Browser push
+  VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+  VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+  VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+  TZ: UTC
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: tde
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the env file}
       POSTGRES_DB: tde_suite
     volumes:
       - db-data:/var/lib/postgresql/data
@@ -30,16 +96,116 @@ services:
   app:
     build: .
     restart: unless-stopped
-    environment:
-      DATABASE_URL: postgres://tde:${POSTGRES_PASSWORD}@db:5432/tde_suite
-      # Session cookies are Secure by default. Keep it that way behind HTTPS.
-      # For a first look over plain http on a private network, set this to "false".
-      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
-    ports:
-      - "3000:3000"
+    environment: *app-env
+    volumes:
+      # Used only by the "local" file and email drivers. With a bucket and a real
+      # email provider configured, nothing is written here.
+      - app-data:/data
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     depends_on:
       migrate:
         condition: service_completed_successfully
 
+  worker:
+    build:
+      context: .
+      target: worker
+    restart: unless-stopped
+    environment: *app-env
+    volumes:
+      - app-data:/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      STAGING_DOMAIN: ${STAGING_DOMAIN:-staging.localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+  # ---- Staging (only with: --profile staging) ----
+
+  staging-db:
+    profiles: [staging]
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tde
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: tde_suite
+    volumes:
+      - staging-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tde -d tde_suite"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  staging-migrate:
+    profiles: [staging]
+    build:
+      context: .
+      target: builder
+    command: npm run db:migrate
+    environment:
+      DATABASE_URL: postgres://tde:${POSTGRES_PASSWORD}@staging-db:5432/tde_suite
+    depends_on:
+      staging-db:
+        condition: service_healthy
+
+  staging-app:
+    profiles: [staging]
+    build: .
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgres://tde:${POSTGRES_PASSWORD}@staging-db:5432/tde_suite
+      APP_URL: https://${STAGING_DOMAIN:-staging.localhost}
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-The Digital Elites} (staging)
+      # Staging holds a copy of real data, so it must never email real people,
+      # touch the production file bucket or write backups. APP_SECRET stays the
+      # same as production: restored two-factor secrets are encrypted with it.
+      EMAIL_PROVIDER: ""
+      RESEND_API_KEY: ""
+      RESEND_WEBHOOK_SECRET: ""
+      FILES_DRIVER: local
+      S3_BUCKET: ""
+      BACKUP_DRIVER: ""
+      BACKUP_S3_BUCKET: ""
+      VAPID_PUBLIC_KEY: ""
+      VAPID_PRIVATE_KEY: ""
+    volumes:
+      - staging-data:/data
+    expose:
+      - "3000"
+    depends_on:
+      staging-migrate:
+        condition: service_completed_successfully
+
 volumes:
   db-data:
+  app-data:
+  staging-db-data:
+  staging-data:
+  caddy-data:
+  caddy-config:

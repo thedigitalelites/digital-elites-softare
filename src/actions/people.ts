@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { db, type Tx } from "@/db/client";
@@ -20,9 +20,10 @@ import {
   users,
   workspace,
 } from "@/db/schema";
-import { canUsePeople } from "@/lib/access";
+import { can } from "@/lib/access";
+import { activeUserIdsWhere } from "@/lib/role-data";
 import { audit, notify } from "@/lib/audit";
-import { requireAdmin, requirePeople, requireStaff } from "@/lib/auth";
+import { requireCan, requireStaff } from "@/lib/auth";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { fail, firstIssue, formValues, zCheckbox, zId, zName, zOptionalDate, zOptionalId, type FormState } from "@/lib/forms";
 import { formatDate, isIsoDate, todayInZone } from "@/lib/format";
@@ -64,19 +65,16 @@ async function settings() {
   return ws;
 }
 
-async function peopleTeamIds(tx: Tx): Promise<string[]> {
-  const rows = await tx
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.isActive, true), or(inArray(users.role, ["owner", "admin"]), and(eq(users.role, "member"), eq(users.peopleAccess, true)))));
-  return rows.map((r) => r.id);
+/** Everyone whose role lets them decide any leave request. */
+function peopleTeamIds(tx: Tx): Promise<string[]> {
+  return activeUserIdsWhere((role) => can(role, "leave", "approve"), tx);
 }
 
 // Employee records -----------------------------------------------------------------
 
 /** Job, department, dates, manager and HR notes. People access only. */
 export async function updateEmploymentAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requirePeople();
+  const user = await requireCan("employees", "edit");
   const parsed = z
     .object({
       userId: zId,
@@ -113,7 +111,7 @@ export async function updateContactDetailsAction(_prev: FormState, formData: For
     .safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { userId, ...values } = parsed.data;
-  if (userId !== user.id && !canUsePeople(user)) return fail("You can only change your own details.");
+  if (userId !== user.id && !can(user, "employees", "edit")) return fail("You can only change your own details.");
   const person = await staffMember(userId);
   if (!person) return fail("That person could not be found.");
   await db
@@ -160,7 +158,7 @@ export async function requestLeaveAction(_prev: FormState, formData: FormData): 
     const [me] = await tx.select({ managerId: employees.managerId }).from(employees).where(eq(employees.userId, user.id)).limit(1);
     const deciders = new Set([...(await peopleTeamIds(tx)), ...(me?.managerId ? [me.managerId] : [])]);
     await audit({ actorId: user.id, action: "leave.request", entityType: "leave", entityId: row.id, summary: `asked for ${halfDaysText(halfDays)} of leave` }, tx);
-    await notify({ userIds: [...deciders], actorId: user.id, kind: "leave", title: `${user.name} asked for ${halfDaysText(halfDays)} of leave`, link: "/leave?show=decide" }, tx);
+    await notify({ userIds: [...deciders], actorId: user.id, event: "approval_needed", module: "people", title: `${user.name} asked for ${halfDaysText(halfDays)} of leave`, link: "/leave?show=decide" }, tx);
     return { ok: true };
   });
   if ("error" in result) return fail(result.error);
@@ -185,7 +183,7 @@ export async function decideLeaveAction(_prev: FormState, formData: FormData): P
     await audit({ actorId: user.id, action: `leave.${decision}`, entityType: "leave", entityId: id, summary: `${decision} a leave request of ${halfDaysText(request.halfDays)}` }, tx);
     const today = todayInZone(ws.timezone);
     await notify(
-      { userIds: [request.userId], actorId: user.id, kind: "leave", title: `Your leave from ${formatDate(request.startDate, today)} was ${decision}`, link: "/leave" },
+      { userIds: [request.userId], actorId: user.id, event: "approval_decided", module: "people", title: `Your leave from ${formatDate(request.startDate, today)} was ${decision}`, link: "/leave" },
       tx,
     );
     return null;
@@ -205,8 +203,8 @@ export async function cancelLeaveAction(requestId: string): Promise<FormState> {
   if (!request) return fail("That request no longer exists.");
   if (request.status !== "pending" && request.status !== "approved") return fail("This request is already closed.");
   const own = request.userId === user.id;
-  if (!own && !canUsePeople(user)) return fail("You can only cancel your own leave.");
-  if (own && !canUsePeople(user) && request.status === "approved" && request.startDate <= today) {
+  if (!own && !can(user, "leave", "edit")) return fail("You can only cancel your own leave.");
+  if (own && !can(user, "leave", "edit") && request.status === "approved" && request.startDate <= today) {
     return fail("This leave has already started. Ask HR to change it.");
   }
   await db.update(leaveRequests).set({ status: "cancelled" }).where(eq(leaveRequests.id, requestId));
@@ -216,7 +214,7 @@ export async function cancelLeaveAction(requestId: string): Promise<FormState> {
 }
 
 export async function saveLeaveTypeAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   const parsed = z.object({ id: zOptId, name: zName("A name", 60), allowance: z.string().optional(), paid: zCheckbox }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const allowance = parseAllowance(parsed.data.allowance ?? "");
@@ -235,7 +233,7 @@ export async function saveLeaveTypeAction(_prev: FormState, formData: FormData):
 }
 
 export async function setLeaveTypeArchivedAction(typeId: string, archived: boolean): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   if (!zId.safeParse(typeId).success) return fail("That kind of leave could not be found.");
   const [row] = await db.update(leaveTypes).set({ archivedAt: archived ? new Date() : null }).where(eq(leaveTypes.id, typeId)).returning({ name: leaveTypes.name });
   if (!row) return fail("That kind of leave no longer exists.");
@@ -245,7 +243,7 @@ export async function setLeaveTypeArchivedAction(typeId: string, archived: boole
 }
 
 export async function addHolidayAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   const parsed = z.object({ day: z.string(), name: zName("A name", 80) }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   if (!isIsoDate(parsed.data.day)) return fail("Enter the date of the holiday.");
@@ -261,7 +259,7 @@ export async function addHolidayAction(_prev: FormState, formData: FormData): Pr
 }
 
 export async function deleteHolidayAction(holidayId: string): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   if (!zId.safeParse(holidayId).success) return fail("That holiday could not be found.");
   const [row] = await db.delete(holidays).where(eq(holidays.id, holidayId)).returning({ name: holidays.name });
   if (!row) return fail("That holiday no longer exists.");
@@ -272,7 +270,7 @@ export async function deleteHolidayAction(holidayId: string): Promise<FormState>
 
 /** Which weekdays are not working days. At least one day of the week has to remain a working day. */
 export async function setWeekendAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   const days = [...new Set(formData.getAll("weekend").map((v) => Number(v)))].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort();
   if (days.length > 6) return fail("At least one day of the week has to be a working day.");
   await db.update(workspace).set({ weekendDays: days }).where(eq(workspace.id, 1));
@@ -311,7 +309,7 @@ export async function checkOutAction(): Promise<FormState> {
 
 /** Sets how long a check-in lasted, for one that was never closed or was wrong. People access only. */
 export async function correctAttendanceAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requirePeople();
+  const user = await requireCan("leave", "edit");
   const parsed = z.object({ id: zId, hours: z.string().trim().regex(/^\d{1,2}(\.\d{1,2})?$/, "Enter the hours worked, for example 8 or 7.5.") }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const hours = Number(parsed.data.hours);
@@ -328,7 +326,7 @@ export async function correctAttendanceAction(_prev: FormState, formData: FormDa
 }
 
 export async function deleteAttendanceAction(entryId: string): Promise<FormState> {
-  const user = await requirePeople();
+  const user = await requireCan("leave", "edit");
   if (!zId.safeParse(entryId).success) return fail("That entry could not be found.");
   const [row] = await db.delete(attendance).where(eq(attendance.id, entryId)).returning({ workDate: attendance.workDate, userId: attendance.userId });
   if (!row) return fail("That entry no longer exists.");
@@ -340,7 +338,7 @@ export async function deleteAttendanceAction(entryId: string): Promise<FormState
 // Checklists -----------------------------------------------------------------------
 
 export async function saveChecklistTemplateAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   const parsed = z
     .object({ id: zOptId, name: zName("A name", 80), kind: z.enum(checklistKindEnum.enumValues), items: z.string().max(8000) })
     .safeParse(formValues(formData));
@@ -360,7 +358,7 @@ export async function saveChecklistTemplateAction(_prev: FormState, formData: Fo
 }
 
 export async function setChecklistTemplateArchivedAction(templateId: string, archived: boolean): Promise<FormState> {
-  await requireAdmin();
+  await requireCan("settings", "edit");
   if (!zId.safeParse(templateId).success) return fail("That checklist could not be found.");
   await db.update(checklistTemplates).set({ archivedAt: archived ? new Date() : null }).where(eq(checklistTemplates.id, templateId));
   refresh();
@@ -369,7 +367,7 @@ export async function setChecklistTemplateArchivedAction(templateId: string, arc
 
 /** Starts a checklist for a person by copying a template's steps. */
 export async function startChecklistAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requirePeople();
+  const user = await requireCan("employees", "edit");
   const parsed = z.object({ userId: zId, templateId: zId }).safeParse(formValues(formData));
   if (!parsed.success) return fail("Choose a checklist to start.");
   const person = await staffMember(parsed.data.userId);
@@ -399,14 +397,14 @@ export async function toggleChecklistItemAction(itemId: string, done: boolean): 
     .where(eq(checklistItems.id, itemId))
     .limit(1);
   if (!item) return fail("That step no longer exists.");
-  if (item.ownerId !== user.id && !canUsePeople(user)) return fail("This checklist belongs to someone else.");
+  if (item.ownerId !== user.id && !can(user, "employees", "edit")) return fail("This checklist belongs to someone else.");
   await db.update(checklistItems).set({ doneAt: done ? new Date() : null, doneBy: done ? user.id : null }).where(eq(checklistItems.id, itemId));
   refresh();
   return {};
 }
 
 export async function deleteChecklistAction(checklistId: string): Promise<FormState> {
-  const user = await requirePeople();
+  const user = await requireCan("employees", "edit");
   if (!zId.safeParse(checklistId).success) return fail("That checklist could not be found.");
   const [row] = await db.delete(checklists).where(eq(checklists.id, checklistId)).returning({ name: checklists.name });
   if (!row) return fail("That checklist no longer exists.");
@@ -418,7 +416,7 @@ export async function deleteChecklistAction(checklistId: string): Promise<FormSt
 // Pay records ------------------------------------------------------------------------
 
 export async function addCompensationAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requirePeople();
+  const user = await requireCan("pay", "edit");
   const parsed = z
     .object({ userId: zId, effectiveDate: z.string(), amount: z.string(), period: z.enum(payPeriodEnum.enumValues), note: zOpt(300) })
     .safeParse(formValues(formData));
@@ -437,7 +435,7 @@ export async function addCompensationAction(_prev: FormState, formData: FormData
 }
 
 export async function deleteCompensationAction(recordId: string): Promise<FormState> {
-  const user = await requirePeople();
+  const user = await requireCan("pay", "edit");
   if (!zId.safeParse(recordId).success) return fail("That record could not be found.");
   const [row] = await db.delete(compensation).where(eq(compensation.id, recordId)).returning({ userId: compensation.userId });
   if (!row) return fail("That record no longer exists.");

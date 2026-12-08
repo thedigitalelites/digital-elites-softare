@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -16,14 +16,14 @@ import {
   deals,
   leads,
   pipelineStages,
-  users,
   workspace,
   type CustomFieldEntity,
   type CustomValues,
 } from "@/db/schema";
-import { isAdmin } from "@/lib/access";
+import { can, canUseSales, seesMoney } from "@/lib/access";
+import { activeUserIdsWhere } from "@/lib/role-data";
 import { audit, notify } from "@/lib/audit";
-import { requireAdmin, requireSales, type SessionUser } from "@/lib/auth";
+import { requireAnyCan, requireCan, type SessionUser } from "@/lib/auth";
 import { isHexColor } from "@/lib/brand";
 import { parseCsv, readTable } from "@/lib/csv";
 import { isUniqueViolation } from "@/lib/db-errors";
@@ -98,18 +98,8 @@ async function customValuesFrom(
 /** The owner must be an active team member who can open Sales. Returns null for no owner. */
 async function checkOwner(ownerId: string | null): Promise<{ ok: true; id: string | null } | { ok: false }> {
   if (!ownerId) return { ok: true, id: null };
-  const [row] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(
-      and(
-        eq(users.id, ownerId),
-        eq(users.isActive, true),
-        or(inArray(users.role, ["owner", "admin"]), and(eq(users.role, "member"), eq(users.salesAccess, true))),
-      ),
-    )
-    .limit(1);
-  return row ? { ok: true, id: row.id } : { ok: false };
+  const allowed = await activeUserIdsWhere(canUseSales);
+  return allowed.includes(ownerId) ? { ok: true, id: ownerId } : { ok: false };
 }
 
 /**
@@ -179,12 +169,12 @@ const dealFields = {
 };
 
 export async function createDealAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("deals", "create");
   const parsed = z.object(dealFields).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { newCompany, clientId, ...values } = parsed.data;
   const owner = await checkOwner(values.ownerId ?? user.id);
-  if (!owner.ok) return fail("Choose an owner who has Sales access.");
+  if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
   const custom = await customValuesFrom("deal", formData);
   if ("error" in custom) return fail(custom.error);
   const [stage] = await db.select({ id: pipelineStages.id }).from(pipelineStages).where(eq(pipelineStages.id, values.stageId)).limit(1);
@@ -211,7 +201,7 @@ export async function createDealAction(_prev: FormState, formData: FormData): Pr
     );
     if (owner.id) {
       await notify(
-        { userIds: [owner.id], actorId: user.id, kind: "deal", title: `You own the deal ${dealRef(number)} ${values.title}`, link: `/sales/deals/${row.id}` },
+        { userIds: [owner.id], actorId: user.id, event: "assigned", module: "sales", title: `You own the deal ${dealRef(number)} ${values.title}`, link: `/sales/deals/${row.id}` },
         tx,
       );
     }
@@ -221,10 +211,14 @@ export async function createDealAction(_prev: FormState, formData: FormData): Pr
 }
 
 export async function updateDealAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
-  const parsed = z.object({ id: zId, ...dealFields }).safeParse(formValues(formData));
+  const user = await requireCan("deals", "edit");
+  // Someone who may not see deal values is not shown the field, and the stored value is left alone.
+  const money = seesMoney(user, "deals");
+  const raw = formValues(formData);
+  if (!money) raw.amount = "0";
+  const parsed = z.object({ id: zId, ...dealFields }).safeParse(raw);
   if (!parsed.success) return fail(firstIssue(parsed.error));
-  const { id, newCompany, clientId, ...values } = parsed.data;
+  const { id, newCompany, clientId, amount, ...values } = parsed.data;
   const [current] = await db
     .select({ number: deals.number, status: deals.status, stageId: deals.stageId, ownerId: deals.ownerId, customValues: deals.customValues })
     .from(deals)
@@ -232,7 +226,7 @@ export async function updateDealAction(_prev: FormState, formData: FormData): Pr
     .limit(1);
   if (!current) return fail("That deal no longer exists.");
   const owner = await checkOwner(values.ownerId);
-  if (!owner.ok) return fail("Choose an owner who has Sales access.");
+  if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
   const custom = await customValuesFrom("deal", formData, current.customValues);
   if ("error" in custom) return fail(custom.error);
   // A closed deal keeps the stage it closed in, so reports stay truthful.
@@ -246,6 +240,7 @@ export async function updateDealAction(_prev: FormState, formData: FormData): Pr
       .update(deals)
       .set({
         ...values,
+        ...(money ? { amount } : {}),
         stageId,
         ownerId: owner.id,
         clientId: company,
@@ -260,7 +255,7 @@ export async function updateDealAction(_prev: FormState, formData: FormData): Pr
     );
     if (owner.id && owner.id !== current.ownerId) {
       await notify(
-        { userIds: [owner.id], actorId: user.id, kind: "deal", title: `You own the deal ${dealRef(current.number)} ${values.title}`, link: `/sales/deals/${id}` },
+        { userIds: [owner.id], actorId: user.id, event: "assigned", module: "sales", title: `You own the deal ${dealRef(current.number)} ${values.title}`, link: `/sales/deals/${id}` },
         tx,
       );
     }
@@ -271,7 +266,7 @@ export async function updateDealAction(_prev: FormState, formData: FormData): Pr
 
 /** Board drag and drop, and the stage buttons on the deal page. */
 export async function moveDealAction(dealId: string, stageId: string, position: number | null): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("deals", "edit");
   if (!zId.safeParse(dealId).success || !zId.safeParse(stageId).success) return fail("That deal could not be moved.");
   if (position !== null && !Number.isFinite(position)) return fail("That deal could not be moved.");
   const [deal] = await db
@@ -315,7 +310,7 @@ const winSchema = z.object({
  * and time budget. All of it happens together or not at all.
  */
 export async function winDealAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("deals", "edit");
   const parsed = winSchema.safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const input = parsed.data;
@@ -382,7 +377,7 @@ export async function winDealAction(_prev: FormState, formData: FormData): Promi
       );
       if (deal.ownerId) {
         await notify(
-          { userIds: [deal.ownerId], actorId: user.id, kind: "deal", title: `${dealRef(deal.number)} ${deal.title} was marked won`, link: `/sales/deals/${deal.id}` },
+          { userIds: [deal.ownerId], actorId: user.id, event: "deal_won", module: "sales", title: `${dealRef(deal.number)} ${deal.title} was marked won`, link: `/sales/deals/${deal.id}` },
           tx,
         );
       }
@@ -398,7 +393,7 @@ export async function winDealAction(_prev: FormState, formData: FormData): Promi
 }
 
 export async function loseDealAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("deals", "edit");
   const parsed = z
     .object({ id: zId, reason: zName("A reason", 300) })
     .safeParse(formValues(formData));
@@ -422,7 +417,7 @@ export async function loseDealAction(_prev: FormState, formData: FormData): Prom
 }
 
 export async function reopenDealAction(dealId: string): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("deals", "edit");
   if (!zId.safeParse(dealId).success) return fail("That deal could not be found.");
   const [deal] = await db
     .update(deals)
@@ -436,7 +431,7 @@ export async function reopenDealAction(dealId: string): Promise<FormState> {
 }
 
 export async function deleteDealAction(dealId: string): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("deals", "delete");
   if (!zId.safeParse(dealId).success) return fail("That deal could not be found.");
   const [deal] = await db.delete(deals).where(eq(deals.id, dealId)).returning({ number: deals.number, title: deals.title });
   if (!deal) return fail("That deal no longer exists.");
@@ -457,11 +452,11 @@ const leadFields = {
 };
 
 export async function createLeadAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("contacts", "create");
   const parsed = z.object(leadFields).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const owner = await checkOwner(parsed.data.ownerId);
-  if (!owner.ok) return fail("Choose an owner who has Sales access.");
+  if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
   const custom = await customValuesFrom("lead", formData);
   if ("error" in custom) return fail(custom.error);
   const [row] = await db
@@ -470,27 +465,27 @@ export async function createLeadAction(_prev: FormState, formData: FormData): Pr
     .returning({ id: leads.id });
   await audit({ actorId: user.id, action: "lead.create", entityType: "lead", entityId: row.id, summary: `added the lead ${parsed.data.name}` });
   if (owner.id) {
-    await notify({ userIds: [owner.id], actorId: user.id, kind: "lead", title: `New lead for you: ${parsed.data.name}`, link: `/sales/leads/${row.id}` });
+    await notify({ userIds: [owner.id], actorId: user.id, event: "lead_assigned", module: "sales", title: `New lead for you: ${parsed.data.name}`, link: `/sales/leads/${row.id}` });
   }
   refresh();
   return { ok: `${parsed.data.name} added.` };
 }
 
 export async function updateLeadAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("contacts", "edit");
   const parsed = z.object({ id: zId, ...leadFields }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { id, ...values } = parsed.data;
   const [current] = await db.select({ ownerId: leads.ownerId, customValues: leads.customValues }).from(leads).where(eq(leads.id, id)).limit(1);
   if (!current) return fail("That lead no longer exists.");
   const owner = await checkOwner(values.ownerId);
-  if (!owner.ok) return fail("Choose an owner who has Sales access.");
+  if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
   const custom = await customValuesFrom("lead", formData, current.customValues);
   if ("error" in custom) return fail(custom.error);
   await db.update(leads).set({ ...values, ownerId: owner.id, customValues: custom.values, updatedAt: new Date() }).where(eq(leads.id, id));
   await audit({ actorId: user.id, action: "lead.update", entityType: "lead", entityId: id, summary: `updated the lead ${values.name}` });
   if (owner.id && owner.id !== current.ownerId) {
-    await notify({ userIds: [owner.id], actorId: user.id, kind: "lead", title: `New lead for you: ${values.name}`, link: `/sales/leads/${id}` });
+    await notify({ userIds: [owner.id], actorId: user.id, event: "lead_assigned", module: "sales", title: `New lead for you: ${values.name}`, link: `/sales/leads/${id}` });
   }
   refresh();
   return { ok: "Lead saved." };
@@ -498,7 +493,7 @@ export async function updateLeadAction(_prev: FormState, formData: FormData): Pr
 
 /** Moves a lead between new and working, or brings back a disqualified one. */
 export async function setLeadStatusAction(leadId: string, status: string): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("contacts", "edit");
   const parsed = z.enum(["new", "working"]).safeParse(status);
   if (!zId.safeParse(leadId).success || !parsed.success) return fail("That lead could not be updated.");
   const [lead] = await db
@@ -513,7 +508,7 @@ export async function setLeadStatusAction(leadId: string, status: string): Promi
 }
 
 export async function disqualifyLeadAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("contacts", "edit");
   const parsed = z.object({ id: zId, reason: zName("A reason", 300) }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const [lead] = await db
@@ -538,7 +533,7 @@ const convertSchema = z.object({
 
 /** Turns a lead into a company, a contact and an open deal in one step. */
 export async function convertLeadAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("contacts", "edit");
   const parsed = convertSchema.safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const input = parsed.data;
@@ -604,7 +599,7 @@ export async function convertLeadAction(_prev: FormState, formData: FormData): P
 }
 
 export async function deleteLeadAction(leadId: string): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("contacts", "delete");
   if (!zId.safeParse(leadId).success) return fail("That lead could not be found.");
   const [lead] = await db.delete(leads).where(eq(leads.id, leadId)).returning({ name: leads.name });
   if (!lead) return fail("That lead no longer exists.");
@@ -626,12 +621,12 @@ const contactFields = {
 };
 
 export async function createContactAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("contacts", "create");
   const parsed = z.object(contactFields).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { newCompany, clientId, ...values } = parsed.data;
   const owner = await checkOwner(values.ownerId ?? user.id);
-  if (!owner.ok) return fail("Choose an owner who has Sales access.");
+  if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
   const custom = await customValuesFrom("contact", formData);
   if ("error" in custom) return fail(custom.error);
   await db.transaction(async (tx) => {
@@ -647,14 +642,14 @@ export async function createContactAction(_prev: FormState, formData: FormData):
 }
 
 export async function updateContactAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("contacts", "edit");
   const parsed = z.object({ id: zId, ...contactFields }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { id, newCompany, clientId, ...values } = parsed.data;
   const [current] = await db.select({ customValues: contacts.customValues }).from(contacts).where(eq(contacts.id, id)).limit(1);
   if (!current) return fail("That contact no longer exists.");
   const owner = await checkOwner(values.ownerId);
-  if (!owner.ok) return fail("Choose an owner who has Sales access.");
+  if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
   const custom = await customValuesFrom("contact", formData, current.customValues);
   if ("error" in custom) return fail(custom.error);
   await db.transaction(async (tx) => {
@@ -667,7 +662,7 @@ export async function updateContactAction(_prev: FormState, formData: FormData):
 }
 
 export async function setContactArchivedAction(contactId: string, archived: boolean): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("contacts", "edit");
   if (!zId.safeParse(contactId).success) return fail("That contact could not be found.");
   const [row] = await db
     .update(contacts)
@@ -683,7 +678,7 @@ export async function setContactArchivedAction(contactId: string, archived: bool
 // Companies ----------------------------------------------------------------------
 
 export async function createProspectAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("contacts", "create");
   const parsed = z
     .object({ name: zName("Company name"), website: zOpt(200), phone: zOpt(40), notes: zOpt(5000) })
     .safeParse(formValues(formData));
@@ -708,7 +703,7 @@ export async function createProspectAction(_prev: FormState, formData: FormData)
  * portal users that the rest of the team needs to keep seeing.
  */
 export async function promoteProspectAction(clientId: string): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("clients", "create");
   if (!zId.safeParse(clientId).success) return fail("That company could not be updated.");
   const [row] = await db
     .update(clients)
@@ -741,13 +736,13 @@ const activitySchema = z.object({
  * record of something already done.
  */
 export async function addActivityAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireAnyCan([["contacts", "edit"], ["deals", "edit"]]);
   const parsed = activitySchema.safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { targetType, targetId, ...values } = parsed.data;
   if (values.type === "todo" && !values.dueDate) return fail("Give the to-do a due date.");
   const owner = await checkOwner(values.ownerId ?? user.id);
-  if (!owner.ok) return fail("Choose an owner who has Sales access.");
+  if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
 
   const table = { deal: deals, lead: leads, contact: contacts, client: clients }[targetType];
   const [target] = await db.select({ id: table.id }).from(table).where(eq(table.id, targetId)).limit(1);
@@ -767,7 +762,7 @@ export async function addActivityAction(_prev: FormState, formData: FormData): P
       await tx.update(leads).set({ status: "working", updatedAt: new Date() }).where(and(eq(leads.id, targetId), eq(leads.status, "new")));
     }
     if (values.dueDate && owner.id) {
-      await notify({ userIds: [owner.id], actorId: user.id, kind: "assigned", title: `Follow-up for you: ${values.subject}`, link }, tx);
+      await notify({ userIds: [owner.id], actorId: user.id, event: "assigned", module: "sales", title: `Follow-up for you: ${values.subject}`, link }, tx);
     }
   });
   refresh();
@@ -775,7 +770,7 @@ export async function addActivityAction(_prev: FormState, formData: FormData): P
 }
 
 export async function setActivityDoneAction(activityId: string, done: boolean): Promise<FormState> {
-  await requireSales();
+  await requireAnyCan([["contacts", "edit"], ["deals", "edit"]]);
   if (!zId.safeParse(activityId).success) return fail("That follow-up could not be found.");
   const updated = await db
     .update(activities)
@@ -789,11 +784,11 @@ export async function setActivityDoneAction(activityId: string, done: boolean): 
 
 /** People remove their own entries. Admins can remove anyone's. */
 export async function deleteActivityAction(activityId: string): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireAnyCan([["contacts", "edit"], ["deals", "edit"]]);
   if (!zId.safeParse(activityId).success) return fail("That entry could not be found.");
   const deleted = await db
     .delete(activities)
-    .where(and(eq(activities.id, activityId), isAdmin(user.role) ? undefined : eq(activities.createdBy, user.id)))
+    .where(and(eq(activities.id, activityId), can(user, "deals", "delete") || can(user, "contacts", "delete") ? undefined : eq(activities.createdBy, user.id)))
     .returning({ id: activities.id });
   if (deleted.length === 0) return fail("You can only delete entries you added.");
   refresh();
@@ -814,7 +809,7 @@ const stageFields = {
 };
 
 export async function addStageAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   const parsed = z.object(stageFields).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const [{ next }] = await db.select({ next: sql<number>`coalesce(max(${pipelineStages.position}), -1) + 1` }).from(pipelineStages);
@@ -828,7 +823,7 @@ export async function addStageAction(_prev: FormState, formData: FormData): Prom
 }
 
 export async function updateStageAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   const parsed = z.object({ id: zId, ...stageFields }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { id, color, ...values } = parsed.data;
@@ -844,7 +839,7 @@ export async function updateStageAction(_prev: FormState, formData: FormData): P
 }
 
 export async function moveStageAction(stageId: string, direction: number): Promise<FormState> {
-  await requireAdmin();
+  await requireCan("settings", "edit");
   if (!zId.safeParse(stageId).success || (direction !== -1 && direction !== 1)) return fail("That stage could not be moved.");
   await db.transaction(async (tx) => {
     const stages = await tx.select().from(pipelineStages).orderBy(pipelineStages.position, pipelineStages.name).for("update");
@@ -861,7 +856,7 @@ export async function moveStageAction(stageId: string, direction: number): Promi
 }
 
 export async function deleteStageAction(stageId: string): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   if (!zId.safeParse(stageId).success) return fail("That stage could not be found.");
   const [{ n: stageCount }] = await db.select({ n: sql<number>`count(*)::int` }).from(pipelineStages);
   if (stageCount <= 1) return fail("The pipeline needs at least one stage.");
@@ -879,7 +874,7 @@ export async function deleteStageAction(stageId: string): Promise<FormState> {
 // Custom fields (admins) -----------------------------------------------------------
 
 export async function addCustomFieldAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   const parsed = z
     .object({
       entity: z.enum(customFieldEntityEnum.enumValues),
@@ -908,7 +903,7 @@ export async function addCustomFieldAction(_prev: FormState, formData: FormData)
 }
 
 export async function updateCustomFieldAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   const parsed = z.object({ id: zId, label: zName("Field name", 60), options: zOpt(4000) }).safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const [field] = await db.select().from(customFields).where(eq(customFields.id, parsed.data.id)).limit(1);
@@ -923,7 +918,7 @@ export async function updateCustomFieldAction(_prev: FormState, formData: FormDa
 
 /** Archiving hides a field from forms. Values already entered are kept and return if it is restored. */
 export async function setCustomFieldArchivedAction(fieldId: string, archived: boolean): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   if (!zId.safeParse(fieldId).success) return fail("That field could not be found.");
   const [row] = await db
     .update(customFields)
@@ -939,7 +934,7 @@ export async function setCustomFieldArchivedAction(fieldId: string, archived: bo
 // Enquiry form switch (admins) -------------------------------------------------------
 
 export async function setLeadFormEnabledAction(enabled: boolean): Promise<FormState> {
-  const admin = await requireAdmin();
+  const admin = await requireCan("settings", "edit");
   await db.update(workspace).set({ leadFormEnabled: enabled === true }).where(eq(workspace.id, 1));
   await audit({ actorId: admin.id, action: "workspace.lead_form", entityType: "workspace", entityId: "1", summary: `turned the public enquiry form ${enabled ? "on" : "off"}` });
   refresh();
@@ -974,7 +969,7 @@ function importSummary(noun: string, imported: number, skipped: string[]): FormS
 const validEmail = (v: string) => v === "" || (v.length <= 200 && z.email().safeParse(v).success);
 
 export async function importLeadsAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("contacts", "create");
   const upload = await readUpload(formData);
   if ("error" in upload) return fail(upload.error);
   const { records, found } = readTable(upload.rows, {
@@ -1017,7 +1012,7 @@ export async function importLeadsAction(_prev: FormState, formData: FormData): P
 }
 
 export async function importContactsAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireSales();
+  const user = await requireCan("contacts", "create");
   const upload = await readUpload(formData);
   if ("error" in upload) return fail(upload.error);
   const { records, found } = readTable(upload.rows, {

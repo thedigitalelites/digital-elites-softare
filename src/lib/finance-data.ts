@@ -22,24 +22,24 @@ import {
   users,
   type QuoteStatus,
 } from "@/db/schema";
-import { canUseFinance, canUseQuotes, isStaff } from "./access";
+import { assertCan, can, canUseQuotes, clientCan, isStaff } from "./access";
 import type { SessionUser } from "./auth";
 import { addDays } from "./format";
 import { ageReceivables, balanceDue, lineAmount, marginPercent, minutesToQuantity, monthsEndingAt } from "./finance";
 
 function assertFinance(user: SessionUser): void {
-  if (!canUseFinance(user)) throw new Error("Finance access is required.");
+  assertCan(user, "invoices");
 }
 
 function assertQuotes(user: SessionUser): void {
-  if (!canUseQuotes(user)) throw new Error("Sales or Finance access is required.");
+  if (!canUseQuotes(user)) throw new Error("This role does not open quotes.");
 }
 
 // Pickers --------------------------------------------------------------------
 
 /** Companies a document can be addressed to. Quotes may go to prospects; invoices may too, and issuing one makes the prospect a client. */
 export async function listBillableCompanies(user: SessionUser) {
-  assertQuotes(user);
+  if (!canUseQuotes(user) && !can(user, "invoices")) throw new Error("This role does not open quotes or invoices.");
   return db
     .select({ id: clients.id, name: clients.name, lifecycle: clients.lifecycle })
     .from(clients)
@@ -197,7 +197,7 @@ export async function getInvoice(user: SessionUser, id: string) {
 const portalVisible = (clientId: string) => and(eq(invoices.clientId, clientId), inArray(invoices.status, ["sent", "paid"]));
 
 export async function listPortalInvoices(user: SessionUser) {
-  if (user.role !== "client" || !user.clientId) return [];
+  if (!clientCan(user, "invoices") || !user.clientId) return [];
   return db
     .select({
       id: invoices.id,
@@ -216,7 +216,7 @@ export async function listPortalInvoices(user: SessionUser) {
 }
 
 export async function getPortalInvoice(user: SessionUser, id: string) {
-  if (user.role !== "client" || !user.clientId) return null;
+  if (!clientCan(user, "invoices") || !user.clientId) return null;
   const found = await invoiceDetail(and(eq(invoices.id, id), portalVisible(user.clientId))!);
   if (!found) return null;
   // Who on the team recorded a payment, and the name of a project that has not been shared, stay internal.
@@ -339,7 +339,7 @@ export type ExpenseRow = Awaited<ReturnType<typeof listExpenses>>[number];
  */
 export async function listExpenses(user: SessionUser, scope: "mine" | "pending" | "all") {
   if (!isStaff(user.role)) return [];
-  if (scope !== "mine") assertFinance(user);
+  if (scope !== "mine") assertCan(user, "expenses");
   const where =
     scope === "mine" ? eq(expenses.userId, user.id) : scope === "pending" ? eq(expenses.status, "submitted") : undefined;
   return db
@@ -366,7 +366,7 @@ export async function listExpenses(user: SessionUser, scope: "mine" | "pending" 
 }
 
 export async function countPendingExpenses(user: SessionUser): Promise<number> {
-  if (!canUseFinance(user)) return 0;
+  if (!can(user, "expenses", "approve")) return 0;
   const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(expenses).where(eq(expenses.status, "submitted"));
   return row?.n ?? 0;
 }
@@ -377,7 +377,7 @@ const REPORT_MONTHS = 6;
 const EXPENSE_DAYS = 90;
 
 export async function getFinanceReport(user: SessionUser, today: string, defaultHourlyRate: number) {
-  assertFinance(user);
+  assertCan(user, "finance_reports");
   const first = monthsEndingAt(today, REPORT_MONTHS);
   const from = `${first[0]}-01`;
   const month = (column: AnyColumn) => sql<string>`to_char(${column}, 'YYYY-MM')`;
@@ -498,7 +498,7 @@ export async function getFinanceReport(user: SessionUser, today: string, default
 
 /** Invoices, payments and expenses as flat rows for the accountant's spreadsheet. */
 export async function exportFinance(user: SessionUser, kind: "invoices" | "payments" | "expenses") {
-  assertFinance(user);
+  assertCan(user, kind === "expenses" ? "expenses" : "invoices", "export");
   if (kind === "invoices") {
     const rows = await db
       .select({ ...invoiceColumns, clientTaxId: clients.taxId, taxBp: invoices.taxBp })
