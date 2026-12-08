@@ -1,0 +1,165 @@
+import { CalendarDays, KanbanSquare, LayoutList, Table2 } from "lucide-react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Board } from "@/components/board";
+import { CalendarView } from "@/components/calendar-view";
+import { ListView } from "@/components/list-view";
+import { TableView } from "@/components/table-view";
+import { FilterBar } from "@/components/task-controls";
+import { TaskPanel } from "@/components/task-panel";
+import { DueDate, Progress, ProjectStatusPill } from "@/components/ui";
+import { priorityEnum, type Priority } from "@/db/schema";
+import { requireStaff } from "@/lib/auth";
+import { getProject, getProjectMeta, getProjectTrackedMinutes, listStaff, listTasks } from "@/lib/data";
+import { formatMinutes } from "@/lib/format";
+import {
+  PROJECT_VIEWS,
+  isUuid,
+  projectHref,
+  readProjectQuery,
+  type ProjectView,
+  type SearchParams,
+} from "@/lib/urls";
+import { getToday } from "@/lib/workspace";
+
+export const metadata: Metadata = { title: "Project" };
+
+const VIEW_META: Record<ProjectView, { label: string; icon: typeof LayoutList }> = {
+  list: { label: "List", icon: LayoutList },
+  board: { label: "Board", icon: KanbanSquare },
+  table: { label: "Table", icon: Table2 },
+  calendar: { label: "Calendar", icon: CalendarDays },
+};
+
+export default async function ProjectPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<SearchParams>;
+}) {
+  const user = await requireStaff();
+  const [{ id }, sp] = await Promise.all([params, searchParams]);
+  if (!isUuid(id)) notFound();
+  const project = await getProject(user, id);
+  if (!project) notFound();
+
+  const query = readProjectQuery(sp);
+  const view: ProjectView = PROJECT_VIEWS.includes(query.view as ProjectView) ? (query.view as ProjectView) : "list";
+  const listId = isUuid(query.list) ? query.list : null;
+
+  const [meta, staff, { today, weekStartsOn }, tracked, tasks] = await Promise.all([
+    getProjectMeta(id),
+    listStaff(),
+    getToday(),
+    getProjectTrackedMinutes(id),
+    listTasks(id, {
+      assigneeId: isUuid(query.assignee) ? query.assignee : undefined,
+      priority: priorityEnum.enumValues.includes(query.priority as Priority) ? (query.priority as Priority) : undefined,
+      listId: listId ?? undefined,
+      q: query.q,
+    }),
+  ]);
+
+  const statuses = meta.statuses.map((s) => ({ id: s.id, name: s.name, color: s.color }));
+  const lists = meta.lists.map((l) => ({ id: l.id, name: l.name }));
+  const done = tasks.filter((t) => t.done).length;
+  const filtered = Boolean(query.assignee || query.priority || query.list || query.q);
+  const overBudget = project.budgetMinutes !== null && tracked > project.budgetMinutes;
+
+  return (
+    <>
+      {project.archivedAt ? (
+        <p className="alert alert-error mb-4">
+          This project is archived and read-only. An admin can restore it from the project settings.
+        </p>
+      ) : null}
+
+      <header className="mb-5 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-muted">
+            {project.clientId ? (
+              <Link href={`/clients/${project.clientId}`} className="hover:underline">
+                {project.clientName}
+              </Link>
+            ) : (
+              "Internal project"
+            )}
+          </p>
+          <h1 className="page-title">{project.name}</h1>
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2">
+            <span className="chip tabular">{project.key}</span>
+            <ProjectStatusPill status={project.status} />
+            <span className="inline-flex items-center gap-1.5 text-muted">
+              Due <DueDate date={project.dueDate} today={today} done={project.status === "completed"} />
+            </span>
+            <span className="inline-flex items-center gap-2 text-muted">
+              {filtered ? "Matching tasks" : "Tasks"} <Progress done={done} total={tasks.length} label="tasks done" />
+            </span>
+            <span className={`tabular ${overBudget ? "font-semibold text-danger" : "text-muted"}`}>
+              {formatMinutes(tracked)} tracked
+              {project.budgetMinutes !== null ? ` of ${formatMinutes(project.budgetMinutes)} budget` : ""}
+            </span>
+            {project.clientVisible ? <span className="chip bg-brand-soft text-ink">Shared with client</span> : null}
+          </div>
+        </div>
+        <Link href={`/projects/${id}/settings`} className="btn btn-secondary">
+          Project settings
+        </Link>
+      </header>
+
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-line">
+        <nav aria-label="Views" className="flex gap-1">
+          {PROJECT_VIEWS.map((v) => {
+            const Icon = VIEW_META[v].icon;
+            const active = v === view;
+            return (
+              <Link
+                key={v}
+                href={projectHref(id, query, { view: v === "list" ? null : v, task: null })}
+                scroll={false}
+                aria-current={active ? "page" : undefined}
+                className={`-mb-px flex items-center gap-1.5 border-b-[3px] px-3 pb-2 pt-1 font-bold ${
+                  active ? "border-brand text-ink" : "border-transparent text-muted hover:text-ink"
+                }`}
+              >
+                <Icon size={15} aria-hidden />
+                {VIEW_META[v].label}
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="pb-2">
+          <FilterBar projectId={id} query={query} staff={staff} lists={lists} currentUserId={user.id} />
+        </div>
+      </div>
+
+      {view === "list" ? (
+        <ListView projectId={id} projectKey={project.key} statuses={statuses} tasks={tasks} query={query} today={today} listId={listId} />
+      ) : null}
+      {view === "board" ? (
+        <Board projectId={id} projectKey={project.key} statuses={statuses} tasks={tasks} query={query} today={today} listId={listId} />
+      ) : null}
+      {view === "table" ? (
+        <TableView projectId={id} projectKey={project.key} statuses={statuses} lists={lists} tasks={tasks} query={query} today={today} />
+      ) : null}
+      {view === "calendar" ? (
+        <CalendarView projectId={id} statuses={statuses} tasks={tasks} query={query} today={today} weekStartsOn={weekStartsOn} />
+      ) : null}
+
+      {isUuid(query.task) ? (
+        <TaskPanel
+          user={user}
+          projectId={id}
+          taskId={query.task}
+          query={query}
+          statuses={meta.statuses}
+          lists={meta.lists}
+          projectShared={project.clientVisible}
+          today={today}
+        />
+      ) : null}
+    </>
+  );
+}

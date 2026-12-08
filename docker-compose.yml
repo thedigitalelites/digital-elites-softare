@@ -1,0 +1,45 @@
+# Runs PostgreSQL, applies migrations, then starts the app on port 3000.
+# Set POSTGRES_PASSWORD in a .env file next to this one before the first run.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tde
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: tde_suite
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tde -d tde_suite"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build:
+      context: .
+      target: builder
+    command: npm run db:migrate
+    environment:
+      DATABASE_URL: postgres://tde:${POSTGRES_PASSWORD}@db:5432/tde_suite
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://tde:${POSTGRES_PASSWORD}@db:5432/tde_suite
+      # Session cookies are Secure by default. Keep it that way behind HTTPS.
+      # For a first look over plain http on a private network, set this to "false".
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+    ports:
+      - "3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:

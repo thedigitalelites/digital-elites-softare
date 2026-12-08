@@ -1,0 +1,331 @@
+@import "tailwindcss";
+
+/*
+ * Brand tokens. The defaults are The Digital Elites palette as used on
+ * thedigitalelites.com. --brand and --brand-fg are overridden at runtime from
+ * Admin > Settings; every other green is derived from --brand, so changing one
+ * colour re-themes the app.
+ */
+:root {
+  --brand: #04ea86;
+  --brand-fg: #111111;
+  --brand-strong: color-mix(in oklab, var(--brand) 84%, black);
+  --brand-line: color-mix(in oklab, var(--brand) 64%, black);
+  --brand-text: color-mix(in oklab, var(--brand) 40%, black);
+  --brand-soft: color-mix(in oklab, var(--brand) 22%, white);
+
+  --ink: #111111;
+  --body: #2f2c23;
+  --muted: #6b6861;
+  --faint: #9a978f;
+  --line: #e6e6e6;
+  --line-strong: #cfcfcb;
+  --surface: #ffffff;
+  --canvas: #f6f6f4;
+  --bar: #262626;
+  --danger: #c6362c;
+  --danger-soft: #fdeeec;
+  --warn: #9a6400;
+  --warn-soft: #fdf3d8;
+}
+
+@theme inline {
+  --color-brand: var(--brand);
+  --color-brand-fg: var(--brand-fg);
+  --color-brand-strong: var(--brand-strong);
+  --color-brand-line: var(--brand-line);
+  --color-brand-text: var(--brand-text);
+  --color-brand-soft: var(--brand-soft);
+  --color-ink: var(--ink);
+  --color-body: var(--body);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-surface: var(--surface);
+  --color-canvas: var(--canvas);
+  --color-bar: var(--bar);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --font-sans: "Inter Tight Variable", "Inter Tight", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  html {
+    font-size: 14px;
+  }
+
+  body {
+    background: var(--surface);
+    color: var(--body);
+    font-family: var(--font-sans);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--brand-line);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--brand-soft);
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/*
+ * Component classes live in the components layer so that Tailwind utilities on
+ * the same element (h-8, w-auto, px-2 and so on) take precedence over them.
+ */
+@layer components {
+  /* Type ------------------------------------------------------------------- */
+
+  .page-title {
+    color: var(--ink);
+    font-size: 1.85rem;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+  }
+
+  .section-title {
+    color: var(--ink);
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .link {
+    color: var(--brand-text);
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, var(--brand-line) 45%, transparent);
+    text-underline-offset: 3px;
+  }
+  .link:hover {
+    text-decoration-color: var(--brand-line);
+  }
+
+  /* Buttons ---------------------------------------------------------------- */
+
+  .btn {
+    align-items: center;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    cursor: pointer;
+    display: inline-flex;
+    flex-shrink: 0;
+    font-size: 0.93rem;
+    font-weight: 700;
+    gap: 6px;
+    height: 34px;
+    justify-content: center;
+    line-height: 1;
+    padding: 0 14px;
+    transition:
+      background-color 120ms,
+      border-color 120ms;
+    white-space: nowrap;
+  }
+  .btn:disabled {
+    cursor: default;
+    opacity: 0.55;
+  }
+  .btn-primary {
+    background: var(--brand);
+    color: var(--brand-fg);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--brand-strong);
+  }
+  .btn-secondary {
+    background: var(--surface);
+    border-color: var(--line-strong);
+    color: var(--ink);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    border-color: var(--ink);
+  }
+  .btn-ghost {
+    background: transparent;
+    color: var(--body);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--canvas);
+  }
+  .btn-danger {
+    background: var(--surface);
+    border-color: color-mix(in oklab, var(--danger) 35%, white);
+    color: var(--danger);
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: var(--danger-soft);
+  }
+  .btn-sm {
+    border-radius: 7px;
+    font-size: 0.87rem;
+    height: 28px;
+    padding: 0 10px;
+  }
+
+  /* Form controls ----------------------------------------------------------- */
+
+  .label {
+    color: var(--body);
+    display: block;
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+
+  .hint {
+    color: var(--muted);
+    font-size: 0.87rem;
+  }
+
+  .input,
+  .select,
+  .textarea {
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    color: var(--ink);
+    font-size: 1rem;
+    height: 36px;
+    padding: 0 10px;
+    width: 100%;
+  }
+  .textarea {
+    height: auto;
+    line-height: 1.45;
+    min-height: 84px;
+    padding: 8px 10px;
+    resize: vertical;
+  }
+  .input::placeholder,
+  .textarea::placeholder {
+    color: var(--faint);
+  }
+  .input:focus,
+  .select:focus,
+  .textarea:focus {
+    border-color: var(--brand-line);
+    box-shadow: 0 0 0 3px var(--brand-soft);
+    outline: none;
+  }
+
+  /* A control that looks like plain text until hovered or focused: table cells, task title. */
+  .quiet-control {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: inherit;
+    font: inherit;
+    padding: 3px 6px;
+    width: 100%;
+  }
+  .quiet-control:hover {
+    border-color: var(--line-strong);
+  }
+  .quiet-control:focus {
+    background: var(--surface);
+    border-color: var(--brand-line);
+    box-shadow: 0 0 0 3px var(--brand-soft);
+    outline: none;
+  }
+
+  .checkbox {
+    accent-color: var(--brand-line);
+    height: 16px;
+    width: 16px;
+  }
+
+  /* Small pieces ------------------------------------------------------------ */
+
+  .chip {
+    align-items: center;
+    background: var(--canvas);
+    border-radius: 999px;
+    color: var(--body);
+    display: inline-flex;
+    font-size: 0.86rem;
+    font-weight: 600;
+    gap: 6px;
+    height: 22px;
+    padding: 0 9px;
+    white-space: nowrap;
+  }
+
+  .alert {
+    border-radius: 8px;
+    font-size: 0.93rem;
+    padding: 8px 12px;
+  }
+  .alert-error {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .alert-ok {
+    background: var(--brand-soft);
+    color: var(--ink);
+  }
+
+  .table {
+    border-collapse: collapse;
+    width: 100%;
+  }
+  .table th {
+    border-bottom: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 0.86rem;
+    font-weight: 600;
+    padding: 8px 12px;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .table td {
+    border-bottom: 1px solid var(--line);
+    padding: 9px 12px;
+    vertical-align: middle;
+  }
+  .table tbody tr:hover {
+    background: var(--canvas);
+  }
+
+  .skeleton {
+    animation: skeleton-pulse 1.4s ease-in-out infinite;
+    background: var(--canvas);
+    border-radius: 6px;
+  }
+  @keyframes skeleton-pulse {
+    50% {
+      opacity: 0.5;
+    }
+  }
+
+  .drawer {
+    animation: drawer-in 160ms ease-out;
+  }
+  @keyframes drawer-in {
+    from {
+      opacity: 0;
+      transform: translateX(16px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton,
+    .drawer {
+      animation: none;
+    }
+    .btn {
+      transition: none;
+    }
+  }
+}

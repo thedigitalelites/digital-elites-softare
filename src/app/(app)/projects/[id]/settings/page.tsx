@@ -1,0 +1,126 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { deleteListAction, deleteStatusAction, setProjectArchivedAction } from "@/actions/projects";
+import { ActionButton, ConfirmButton } from "@/components/forms";
+import { ListAddForm, ProjectSettingsForm, StatusAddForm, StatusEditForm } from "@/components/project-forms";
+import { PageHeader } from "@/components/ui";
+import { isAdmin } from "@/lib/access";
+import { requireStaff } from "@/lib/auth";
+import { getProject, getProjectMeta, listClients } from "@/lib/data";
+import { isUuid } from "@/lib/urls";
+
+export const metadata: Metadata = { title: "Project settings" };
+
+export default async function ProjectSettingsPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await requireStaff();
+  const { id } = await params;
+  if (!isUuid(id)) notFound();
+  const project = await getProject(user, id);
+  if (!project) notFound();
+  const [meta, clients] = await Promise.all([getProjectMeta(id), listClients()]);
+
+  return (
+    <div className="max-w-3xl">
+      <p className="mb-2">
+        <Link href={`/projects/${id}`} className="link">
+          Back to {project.name}
+        </Link>
+      </p>
+      <PageHeader title="Project settings" description={`${project.name}, key ${project.key}`} />
+
+      <section className="mb-10" aria-labelledby="details-title">
+        <h2 id="details-title" className="section-title mb-3">
+          Details and sharing
+        </h2>
+        <ProjectSettingsForm
+          project={{
+            id: project.id,
+            name: project.name,
+            description: project.description,
+            status: project.status,
+            clientId: project.clientId,
+            startDate: project.startDate,
+            dueDate: project.dueDate,
+            budgetMinutes: project.budgetMinutes,
+            clientVisible: project.clientVisible,
+          }}
+          clients={clients.map((c) => ({ id: c.id, name: c.name }))}
+        />
+      </section>
+
+      <section className="mb-10" aria-labelledby="statuses-title">
+        <h2 id="statuses-title" className="section-title">
+          Statuses
+        </h2>
+        <p className="hint mb-3">
+          The columns of the board, in order. What a status counts as decides whether its tasks are open or done.
+        </p>
+        <ul className="space-y-3">
+          {meta.statuses.map((status) => (
+            <li key={status.id} className="rounded-lg border border-line p-3">
+              <StatusEditForm status={{ id: status.id, name: status.name, category: status.category, color: status.color }} />
+              <div className="mt-2">
+                <ConfirmButton
+                  action={deleteStatusAction.bind(null, status.id)}
+                  label="Delete status"
+                  confirmLabel="Confirm delete"
+                  className="btn btn-ghost btn-sm text-danger"
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-4 rounded-lg border border-dashed border-line-strong p-3">
+          <StatusAddForm projectId={id} />
+        </div>
+      </section>
+
+      <section className="mb-10" aria-labelledby="lists-title">
+        <h2 id="lists-title" className="section-title">
+          Lists
+        </h2>
+        <p className="hint mb-3">Lists split a project into phases or workstreams. Views can be filtered to one list.</p>
+        <ul className="mb-4 divide-y divide-line border-y border-line">
+          {meta.lists.map((list) => (
+            <li key={list.id} className="flex items-center justify-between gap-3 py-2">
+              <span className="font-semibold text-ink">{list.name}</span>
+              <ConfirmButton
+                action={deleteListAction.bind(null, list.id)}
+                label="Delete list"
+                confirmLabel="Delete; tasks stay in the project"
+                className="btn btn-ghost btn-sm text-danger"
+              />
+            </li>
+          ))}
+          {meta.lists.length === 0 ? <li className="py-2 text-muted">No lists. Tasks sit directly in the project.</li> : null}
+        </ul>
+        <ListAddForm projectId={id} />
+      </section>
+
+      {isAdmin(user.role) ? (
+        <section aria-labelledby="archive-title" className="rounded-xl border border-line-strong p-4">
+          <h2 id="archive-title" className="section-title">
+            {project.archivedAt ? "Restore project" : "Archive project"}
+          </h2>
+          <p className="hint mb-3">
+            {project.archivedAt
+              ? "Restoring makes the project editable again and returns it to the project list."
+              : "Archiving hides the project from lists and the client portal and makes it read-only. Nothing is deleted."}
+          </p>
+          {project.archivedAt ? (
+            <ActionButton action={setProjectArchivedAction.bind(null, id, false)} pendingLabel="Restoring…">
+              Restore project
+            </ActionButton>
+          ) : (
+            <ConfirmButton
+              action={setProjectArchivedAction.bind(null, id, true)}
+              label="Archive project"
+              confirmLabel="Confirm archive"
+            />
+          )}
+        </section>
+      ) : null}
+    </div>
+  );
+}
