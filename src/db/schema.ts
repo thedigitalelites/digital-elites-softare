@@ -32,6 +32,9 @@ export const leadStatusEnum = pgEnum("lead_status", ["new", "working", "converte
 export const activityTypeEnum = pgEnum("activity_type", ["note", "call", "email", "meeting", "todo"]);
 export const customFieldTypeEnum = pgEnum("custom_field_type", ["text", "number", "date", "select", "checkbox"]);
 export const customFieldEntityEnum = pgEnum("custom_field_entity", ["deal", "contact", "lead"]);
+export const quoteStatusEnum = pgEnum("quote_status", ["draft", "sent", "accepted", "declined"]);
+export const invoiceStatusEnum = pgEnum("invoice_status", ["draft", "sent", "paid", "void"]);
+export const expenseStatusEnum = pgEnum("expense_status", ["submitted", "approved", "rejected"]);
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 
@@ -48,6 +51,24 @@ export const workspace = pgTable("workspace", {
   dealSeq: integer("deal_seq").notNull().default(0),
   /** Off by default: the public enquiry form answers only when an admin turns it on. */
   leadFormEnabled: boolean("lead_form_enabled").notNull().default(false),
+  // Finance. The legal details are printed on quotes and invoices.
+  legalName: text("legal_name").notNull().default(""),
+  address: text("address").notNull().default(""),
+  taxId: text("tax_id").notNull().default(""),
+  /** What the tax is called on documents: VAT, GST, Sales tax. */
+  taxLabel: text("tax_label").notNull().default("Tax"),
+  /** Default tax rate in basis points: 1750 is 17.5%. */
+  defaultTaxBp: integer("default_tax_bp").notNull().default(0),
+  paymentTermsDays: integer("payment_terms_days").notNull().default(14),
+  invoicePrefix: text("invoice_prefix").notNull().default("INV-"),
+  /** Last invoice number issued. Numbers are given out when an invoice is issued, so there are no gaps. */
+  invoiceSeq: integer("invoice_seq").notNull().default(0),
+  quotePrefix: text("quote_prefix").notNull().default("Q-"),
+  quoteSeq: integer("quote_seq").notNull().default(0),
+  /** Printed at the foot of every invoice: how to pay, bank details, thanks. */
+  invoiceFooter: text("invoice_footer").notNull().default(""),
+  /** Hourly rate in minor units, used to bill tracked time when a project has no rate of its own. */
+  defaultHourlyRate: bigint("default_hourly_rate", { mode: "number" }).notNull().default(0),
   createdAt: createdAt(),
 });
 
@@ -61,6 +82,10 @@ export const clients = pgTable("clients", {
   notes: text("notes").notNull().default(""),
   /** A prospect is a company in the sales pipeline. Winning a deal makes it a client. */
   lifecycle: clientLifecycleEnum("lifecycle").notNull().default("client"),
+  // Printed on the client's quotes and invoices.
+  billingAddress: text("billing_address").notNull().default(""),
+  billingEmail: text("billing_email").notNull().default(""),
+  taxId: text("tax_id").notNull().default(""),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   createdBy: uuid("created_by"),
   createdAt: createdAt(),
@@ -79,6 +104,10 @@ export const users = pgTable(
     isActive: boolean("is_active").notNull().default(true),
     /** Lets a member use the Sales module. Owners and admins always can. */
     salesAccess: boolean("sales_access").notNull().default(false),
+    /** Lets a member use the Finance module. Owners and admins always can. */
+    financeAccess: boolean("finance_access").notNull().default(false),
+    /** What an hour of this person's time costs the business, in minor units. Used for project profit. */
+    costRate: bigint("cost_rate", { mode: "number" }),
     mustChangePassword: boolean("must_change_password").notNull().default(false),
     failedLogins: integer("failed_logins").notNull().default(0),
     lockedUntil: timestamp("locked_until", { withTimezone: true }),
@@ -118,6 +147,8 @@ export const projects = pgTable(
     budgetMinutes: integer("budget_minutes"),
     /** Agreed fee in minor units (cents), copied from the deal that opened the project. */
     contractValue: bigint("contract_value", { mode: "number" }),
+    /** Hourly billing rate in minor units. Null uses the workspace default. */
+    hourlyRate: bigint("hourly_rate", { mode: "number" }),
     /** Off by default: nothing reaches the client portal until someone shares the project. */
     clientVisible: boolean("client_visible").notNull().default(false),
     taskSeq: integer("task_seq").notNull().default(0),
@@ -237,10 +268,13 @@ export const timeEntries = pgTable(
     minutes: integer("minutes").notNull().default(0),
     billable: boolean("billable").notNull().default(true),
     note: text("note").notNull().default(""),
+    /** The invoice this time was billed on. Null means not billed yet. No foreign key: invoices are defined later in this file. */
+    invoiceId: uuid("invoice_id"),
     createdAt: createdAt(),
   },
   (t) => [
     index("time_entries_user_date_idx").on(t.userId, t.workDate),
+    index("time_entries_invoice_idx").on(t.invoiceId),
     index("time_entries_task_idx").on(t.taskId),
     index("time_entries_project_idx").on(t.projectId),
     // One running timer per person.
@@ -437,6 +471,132 @@ export const intakeHits = pgTable(
   (t) => [index("intake_hits_created_idx").on(t.createdAt)],
 );
 
+// Finance --------------------------------------------------------------------
+
+/** Totals are stored with the document so lists and reports never recompute them. All money is minor units. */
+const documentTotals = {
+  /** Tax rate in basis points, fixed on the document so later settings changes do not alter it. */
+  taxBp: integer("tax_bp").notNull().default(0),
+  subtotal: bigint("subtotal", { mode: "number" }).notNull().default(0),
+  taxAmount: bigint("tax_amount", { mode: "number" }).notNull().default(0),
+  total: bigint("total", { mode: "number" }).notNull().default(0),
+};
+
+export const invoices = pgTable(
+  "invoices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Null while a draft. Assigned when the invoice is issued and never reused. */
+    number: integer("number").unique(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+    status: invoiceStatusEnum("status").notNull().default("draft"),
+    issueDate: date("issue_date"),
+    dueDate: date("due_date"),
+    notes: text("notes").notNull().default(""),
+    ...documentTotals,
+    amountPaid: bigint("amount_paid", { mode: "number" }).notNull().default(0),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("invoices_client_idx").on(t.clientId),
+    index("invoices_project_idx").on(t.projectId),
+    index("invoices_status_idx").on(t.status, t.dueDate),
+  ],
+);
+
+export const quotes = pgTable(
+  "quotes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    number: integer("number").notNull().unique(),
+    title: text("title").notNull(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    dealId: uuid("deal_id").references(() => deals.id, { onDelete: "set null" }),
+    status: quoteStatusEnum("status").notNull().default("draft"),
+    issueDate: date("issue_date").notNull(),
+    validUntil: date("valid_until"),
+    notes: text("notes").notNull().default(""),
+    ...documentTotals,
+    /** The invoice made from this quote, once it has been accepted and billed. */
+    invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("quotes_client_idx").on(t.clientId), index("quotes_deal_idx").on(t.dealId)],
+);
+
+/** Lines of a quote or an invoice. Exactly one of the two ids is set. */
+export const lineItems = pgTable(
+  "line_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "cascade" }),
+    quoteId: uuid("quote_id").references(() => quotes.id, { onDelete: "cascade" }),
+    description: text("description").notNull(),
+    /** Quantity in hundredths, so 1.5 hours is 150. */
+    quantity: integer("quantity").notNull().default(100),
+    /** Price per unit in minor units. Negative for a discount line. */
+    unitPrice: bigint("unit_price", { mode: "number" }).notNull().default(0),
+    amount: bigint("amount", { mode: "number" }).notNull().default(0),
+    position: integer("position").notNull().default(0),
+  },
+  (t) => [index("line_items_invoice_idx").on(t.invoiceId), index("line_items_quote_idx").on(t.quoteId)],
+);
+
+export const payments = pgTable(
+  "payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    invoiceId: uuid("invoice_id")
+      .notNull()
+      .references(() => invoices.id, { onDelete: "restrict" }),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    paidOn: date("paid_on").notNull(),
+    method: text("method").notNull().default(""),
+    reference: text("reference").notNull().default(""),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("payments_invoice_idx").on(t.invoiceId), index("payments_paid_on_idx").on(t.paidOn)],
+);
+
+/** Money a team member spent for the business, waiting for or past a finance decision. */
+export const expenses = pgTable(
+  "expenses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    spentOn: date("spent_on").notNull(),
+    category: text("category").notNull(),
+    vendor: text("vendor").notNull().default(""),
+    description: text("description").notNull().default(""),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+    status: expenseStatusEnum("status").notNull().default("submitted"),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("expenses_user_idx").on(t.userId, t.spentOn),
+    index("expenses_status_idx").on(t.status),
+    index("expenses_project_idx").on(t.projectId),
+  ],
+);
+
 export type Role = (typeof roleEnum.enumValues)[number];
 export type ProjectStatus = (typeof projectStatusEnum.enumValues)[number];
 export type StatusCategory = (typeof statusCategoryEnum.enumValues)[number];
@@ -449,3 +609,6 @@ export type CustomFieldType = (typeof customFieldTypeEnum.enumValues)[number];
 export type CustomFieldEntity = (typeof customFieldEntityEnum.enumValues)[number];
 /** Text, number and select values are stored as strings; checkboxes as booleans. */
 export type CustomValues = Record<string, string | boolean>;
+export type QuoteStatus = (typeof quoteStatusEnum.enumValues)[number];
+export type InvoiceStatus = (typeof invoiceStatusEnum.enumValues)[number];
+export type ExpenseStatus = (typeof expenseStatusEnum.enumValues)[number];

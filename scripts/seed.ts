@@ -12,6 +12,7 @@
 import { randomBytes } from "node:crypto";
 import { asc, eq, sql } from "drizzle-orm";
 import { db, pool, type Tx } from "../src/db/client";
+import { computeTotals, type Line } from "../src/lib/finance";
 import {
   activities,
   auditLog,
@@ -20,10 +21,15 @@ import {
   contacts,
   customFields,
   deals,
+  expenses,
+  invoices,
   leads,
+  lineItems,
   lists,
+  payments,
   pipelineStages,
   projects,
+  quotes,
   statuses,
   taskAssignees,
   tasks,
@@ -177,6 +183,110 @@ async function seedSales(tx: Tx, ctx: { team: { id: string }[]; clientIds: strin
     { type: "meeting", subject: "Scoping workshop for phase 2", dealId: dealRows[5].id, ownerId: owner.id, createdBy: owner.id, dueDate: addDays(today, 6) },
     { type: "call", subject: "First call", body: "Around 15 enquiries a month now, wants 40. Sending examples of similar sites.", leadId: leadRows[1].id, ownerId: tomas.id, createdBy: tomas.id, doneAt: logged(1), createdAt: logged(1) },
     { type: "email", subject: "Send landscaping case studies", leadId: leadRows[1].id, ownerId: tomas.id, createdBy: tomas.id, dueDate: addDays(today, 1) },
+  ]);
+}
+
+/** Finance demo data: settings, one invoice in each state, two quotes and a few expense claims. */
+async function seedFinance(tx: Tx, ctx: { team: { id: string }[]; clientIds: string[]; today: string }) {
+  const { team, clientIds, today } = ctx;
+  const [owner, priya, tomas, aisha] = team;
+  const TAX_BP = 1000;
+  await tx
+    .update(workspace)
+    .set({
+      legalName: "The Digital Elites (demo)",
+      address: "12 Example Street\nSpringfield",
+      taxLabel: "Sales tax",
+      defaultTaxBp: TAX_BP,
+      paymentTermsDays: 14,
+      defaultHourlyRate: 8500,
+      invoiceFooter: "Please pay by bank transfer within 14 days and quote the invoice number.\nThank you for your business.",
+      invoiceSeq: 3,
+      quoteSeq: 2,
+    })
+    .where(eq(workspace.id, 1));
+  for (const [person, rate] of [[owner, 6000], [priya, 4500], [tomas, 3500], [aisha, 3200]] as const) {
+    await tx.update(users).set({ costRate: rate }).where(eq(users.id, person.id));
+  }
+  await tx
+    .update(clients)
+    .set({ billingAddress: "48 Orchard Lane\nSpringfield", billingEmail: "accounts@mapledental.example" })
+    .where(eq(clients.id, clientIds[0]));
+
+  const projectRows = await tx.select({ id: projects.id, key: projects.key }).from(projects);
+  const project = (key: string) => projectRows.find((p) => p.key === key)?.id ?? null;
+  const dealRows = await tx.select({ id: deals.id, number: deals.number }).from(deals);
+  const deal = (number: number) => dealRows.find((d) => d.number === number)?.id ?? null;
+
+  type Doc = { lines: Line[]; totals: ReturnType<typeof computeTotals> };
+  const doc = (lines: Line[]): Doc => ({ lines, totals: computeTotals(lines, TAX_BP) });
+  const money = (d: Doc) => ({ taxBp: TAX_BP, subtotal: d.totals.subtotal, taxAmount: d.totals.taxAmount, total: d.totals.total });
+  const one = (description: string, unitPrice: number, quantity = 100): Line => ({ description, quantity, unitPrice });
+
+  const invoiceSeeds: { doc: Doc; client: string; project: string | null; number: number | null; issued: number | null; paid: number; paidDaysAgo?: number }[] = [
+    { doc: doc([one("Website redesign, 50% deposit", 600_000)]), client: clientIds[0], project: project("WEB"), number: 1, issued: -40, paid: 660_000, paidDaysAgo: 30 },
+    { doc: doc([one("Local SEO retainer, November", 120_000)]), client: clientIds[1], project: project("SEO"), number: 2, issued: -35, paid: 0 },
+    { doc: doc([one("Brand refresh, stage 1: logo and palette", 250_000), one("Stationery templates", 25_000, 400)]), client: clientIds[2], project: project("BRD"), number: 3, issued: -10, paid: 150_000, paidDaysAgo: 3 },
+    { doc: doc([one("Website redesign, final 50%", 600_000)]), client: clientIds[0], project: project("WEB"), number: null, issued: null, paid: 0 },
+  ];
+  for (const seed of invoiceSeeds) {
+    const issueDate = seed.issued === null ? null : addDays(today, seed.issued);
+    const paidInFull = seed.paid >= seed.doc.totals.total && seed.paid > 0;
+    const [invoice] = await tx
+      .insert(invoices)
+      .values({
+        number: seed.number,
+        clientId: seed.client,
+        projectId: seed.project,
+        status: seed.number === null ? "draft" : paidInFull ? "paid" : "sent",
+        issueDate,
+        dueDate: issueDate ? addDays(issueDate, 14) : null,
+        ...money(seed.doc),
+        amountPaid: seed.paid,
+        paidAt: paidInFull ? new Date(Date.now() - (seed.paidDaysAgo ?? 0) * DAY) : null,
+        createdBy: priya.id,
+      })
+      .returning({ id: invoices.id });
+    await tx.insert(lineItems).values(seed.doc.lines.map((l, position) => ({ invoiceId: invoice.id, ...l, amount: seed.doc.totals.amounts[position], position })));
+    if (seed.paid > 0) {
+      await tx.insert(payments).values({ invoiceId: invoice.id, amount: seed.paid, paidOn: addDays(today, -(seed.paidDaysAgo ?? 0)), method: "Bank transfer", createdBy: priya.id });
+    }
+  }
+
+  const quoteSeeds: { title: string; client: string; deal: string | null; status: "sent" | "accepted"; doc: Doc }[] = [
+    {
+      title: "New clinic website",
+      client: (await tx.select({ id: clients.id }).from(clients).where(eq(clients.name, "Lakeside Veterinary Clinic")))[0].id,
+      deal: deal(1),
+      status: "sent",
+      doc: doc([one("Discovery and sitemap", 150_000), one("Design: home and five page templates", 500_000), one("Build and content entry", 650_000), one("Online booking integration", 150_000)]),
+    },
+    { title: "Website care plan, 12 months", client: clientIds[1], deal: deal(5), status: "accepted", doc: doc([one("Care plan: updates, backups and monitoring, per month", 30_000, 1200)]) },
+  ];
+  for (const [i, seed] of quoteSeeds.entries()) {
+    const [quote] = await tx
+      .insert(quotes)
+      .values({
+        number: i + 1,
+        title: seed.title,
+        clientId: seed.client,
+        dealId: seed.deal,
+        status: seed.status,
+        issueDate: addDays(today, -6),
+        validUntil: addDays(today, 24),
+        notes: "50% on acceptance, 50% on launch. Includes two rounds of revisions.",
+        ...money(seed.doc),
+        createdBy: priya.id,
+      })
+      .returning({ id: quotes.id });
+    await tx.insert(lineItems).values(seed.doc.lines.map((l, position) => ({ quoteId: quote.id, ...l, amount: seed.doc.totals.amounts[position], position })));
+  }
+
+  await tx.insert(expenses).values([
+    { userId: priya.id, spentOn: addDays(today, -12), category: "Software and subscriptions", vendor: "Design tool", description: "Monthly seat", amount: 4500, projectId: project("WEB"), status: "approved", decidedBy: owner.id, decidedAt: new Date(Date.now() - 11 * DAY) },
+    { userId: owner.id, spentOn: addDays(today, -20), category: "Contractors", vendor: "Freelance illustrator", description: "Icon set for the brand refresh", amount: 60_000, projectId: project("BRD"), status: "approved", decidedBy: owner.id, decidedAt: new Date(Date.now() - 19 * DAY) },
+    { userId: tomas.id, spentOn: addDays(today, -2), category: "Advertising", vendor: "Search ads", description: "Test campaign budget", amount: 25_000, projectId: project("SEO") },
+    { userId: aisha.id, spentOn: addDays(today, -1), category: "Travel", vendor: "Taxi", description: "Client workshop", amount: 3850 },
   ]);
 }
 
@@ -434,6 +544,7 @@ async function main() {
     }
 
     await seedSales(tx, { team, clientIds: clientRows.map((c) => c.id), today });
+    await seedFinance(tx, { team, clientIds: clientRows.map((c) => c.id), today });
   });
 
   console.log("Demo workspace created.");

@@ -2,11 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { deleteDealAction, reopenDealAction } from "@/actions/sales";
+import { NewQuoteForm } from "@/components/finance-forms";
+import { QuoteStatusPill } from "@/components/finance-ui";
 import { ActionButton, ConfirmButton } from "@/components/forms";
 import { ActivityForm, DealForm, LoseDealForm, StageSteps, WinDealForm } from "@/components/sales-forms";
 import { ActivityTimeline, DealStatusPill, Stat, StatRow } from "@/components/sales-ui";
 import { isAdmin } from "@/lib/access";
 import { requireSales } from "@/lib/auth";
+import { documentNumber } from "@/lib/finance";
+import { listQuotes } from "@/lib/finance-data";
 import { formatDate, isOverdue } from "@/lib/format";
 import { formatMoney, weighted } from "@/lib/money";
 import { dealRef } from "@/lib/sales";
@@ -31,13 +35,14 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
   const deal = await getDeal(user, id);
   if (!deal) notFound();
 
-  const [stages, companies, contacts, people, defs, activity, ws, { today }] = await Promise.all([
+  const [stages, companies, contacts, people, defs, activity, quotes, ws, { today }] = await Promise.all([
     listStages(user),
     listCompanyOptions(user),
     listContactOptions(user),
     listSalesPeople(user),
     listCustomFields(user, { entity: "deal" }),
     listActivities(user, { dealId: id }),
+    listQuotes(user, { dealId: id }),
     getWorkspace(),
     getToday(),
   ]);
@@ -154,6 +159,33 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
           </div>
         </section>
       )}
+
+      <section className="mb-8" aria-labelledby="deal-quotes">
+        <h2 id="deal-quotes" className="section-title mb-2">
+          Quotes
+        </h2>
+        {quotes.length > 0 ? (
+          <ul className="mb-3 divide-y divide-line border-y border-line">
+            {quotes.map((q) => (
+              <li key={q.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
+                <span className="tabular w-20 font-semibold text-muted">{documentNumber(ws?.quotePrefix ?? "Q-", q.number)}</span>
+                <Link href={`/quotes/${q.id}`} className="font-semibold text-ink hover:underline">
+                  {q.title}
+                </Link>
+                <QuoteStatusPill status={q.status} />
+                <span className="tabular ml-auto font-semibold text-ink">{formatMoney(q.total, currency)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <details className="rounded-xl border border-line-strong">
+          <summary className="cursor-pointer px-4 py-3 font-bold text-ink">New quote for this deal</summary>
+          <div className="max-w-2xl border-t border-line px-4 py-4">
+            <p className="hint mb-3">Starts with one line for the deal&apos;s value, which you can then break down.</p>
+            <NewQuoteForm companies={companies} defaultClientId={deal.clientId} defaultTitle={deal.title} dealId={deal.id} />
+          </div>
+        </details>
+      </section>
 
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <section aria-labelledby="deal-details">

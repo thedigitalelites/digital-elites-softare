@@ -44,7 +44,7 @@ type Option = { id: string; name: string };
 type Company = Option & { lifecycle: "prospect" | "client" };
 type Stage = Option & { probability: number };
 
-function Field({
+export function Field({
   label,
   htmlFor,
   hint,
@@ -903,7 +903,7 @@ export function CustomFieldForm({ field }: { field?: { id: string; label: string
 }
 
 /** An on/off switch that runs a server action. */
-function Switch({ on, label, action }: { on: boolean; label: string; action: (next: boolean) => Promise<FormState> }) {
+export function Switch({ on, label, action }: { on: boolean; label: string; action: (next: boolean) => Promise<FormState> }) {
   const { pending, result, run } = useServerAction();
   return (
     <span className="inline-flex flex-wrap items-center gap-2">

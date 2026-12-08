@@ -7,13 +7,18 @@ import { promoteProspectAction } from "@/actions/sales";
 import { PortalUserForm, ResetPasswordForm } from "@/components/admin-forms";
 import { ActionButton, ConfirmButton } from "@/components/forms";
 import { ClientForm, ProjectCreateForm } from "@/components/project-forms";
+import { BillingDetailsForm } from "@/components/finance-forms";
+import { InvoiceStatePill } from "@/components/finance-ui";
 import { ActivityForm, ContactForm, DealCreateForm } from "@/components/sales-forms";
 import { ActivityTimeline, DealTable } from "@/components/sales-ui";
 import { DueDate, PageHeader, Progress, ProjectStatusPill } from "@/components/ui";
-import { canUseSales, isAdmin } from "@/lib/access";
+import { canUseFinance, canUseSales, isAdmin } from "@/lib/access";
 import { requireStaff } from "@/lib/auth";
 import { getClient, listProjects } from "@/lib/data";
+import { balanceDue, documentNumber, invoiceState } from "@/lib/finance";
+import { listInvoices } from "@/lib/finance-data";
 import { formatDate } from "@/lib/format";
+import { formatMoney } from "@/lib/money";
 import {
   listActivities,
   listCompanyOptions,
@@ -41,6 +46,13 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   if (prospect && !sales) notFound();
   const [projects, { today }] = await Promise.all([listProjects(user, { clientId: id, includeArchived: true }), getToday()]);
   const admin = isAdmin(user.role);
+  const billing = canUseFinance(user)
+    ? await Promise.all([listInvoices(user, { clientId: id, today }), getWorkspace()]).then(([invoices, ws]) => ({
+        invoices,
+        currency: ws?.currency ?? "USD",
+        prefix: ws?.invoicePrefix ?? "INV-",
+      }))
+    : null;
   const selling = sales
     ? await Promise.all([
         listContacts(user, { clientId: id }),
@@ -86,6 +98,48 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           <ActionButton action={promoteProspectAction.bind(null, client.id)}>Make this a client now</ActionButton>
         ) : null}
       </PageHeader>
+
+      {billing ? (
+        <section className="mb-10" aria-labelledby="client-billing">
+          <h2 id="client-billing" className="section-title mb-3">
+            Invoices
+          </h2>
+          {billing.invoices.length > 0 ? (
+            <ul className="mb-4 divide-y divide-line border-y border-line">
+              {billing.invoices.map((inv) => (
+                <li key={inv.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
+                  <Link href={`/finance/invoices/${inv.id}`} className="tabular w-24 font-semibold text-ink hover:underline">
+                    {inv.number === null ? "Draft" : documentNumber(billing.prefix, inv.number)}
+                  </Link>
+                  <InvoiceStatePill state={invoiceState(inv, today)} />
+                  <span className="tabular text-body">{formatMoney(inv.total, billing.currency)}</span>
+                  {balanceDue(inv) > 0 ? (
+                    <span className="tabular text-muted">{formatMoney(balanceDue(inv), billing.currency)} still owed</span>
+                  ) : null}
+                  {inv.dueDate ? <span className="tabular ml-auto text-muted">Due {formatDate(inv.dueDate, today)}</span> : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mb-4 text-muted">
+              No invoices for {client.name} yet. Start one from the{" "}
+              <Link href="/finance" className="link">
+                Invoices
+              </Link>{" "}
+              page.
+            </p>
+          )}
+          <details className="rounded-xl border border-line-strong">
+            <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Billing details</summary>
+            <div className="max-w-2xl border-t border-line px-4 py-4">
+              <p className="hint mb-3">Printed under &quot;Bill to&quot; on this company&apos;s quotes and invoices.</p>
+              <BillingDetailsForm
+                client={{ id: client.id, billingAddress: client.billingAddress, billingEmail: client.billingEmail, taxId: client.taxId }}
+              />
+            </div>
+          </details>
+        </section>
+      ) : null}
 
       {selling ? (
         <>

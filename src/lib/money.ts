@@ -50,3 +50,12 @@ export function moneyInputValue(minor: number | null | undefined): string {
 export function weighted(amount: number, probability: number): number {
   return Math.round((amount * probability) / 100);
 }
+
+/** Like parseMoney, but a leading minus is allowed, for discount lines: "-150" is -15000. */
+export function parseSignedMoney(input: string): number | null {
+  const trimmed = input.trim();
+  const negative = /^[-−]/.test(trimmed);
+  const minor = parseMoney(negative ? trimmed.slice(1) : trimmed);
+  if (minor === null) return null;
+  return negative && minor !== 0 ? -minor : minor;
+}

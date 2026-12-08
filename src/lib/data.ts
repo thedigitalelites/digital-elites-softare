@@ -63,6 +63,8 @@ export async function listUsers() {
       role: users.role,
       isActive: users.isActive,
       salesAccess: users.salesAccess,
+      financeAccess: users.financeAccess,
+      costRate: users.costRate,
       clientId: users.clientId,
       clientName: clients.name,
       lastLoginAt: users.lastLoginAt,

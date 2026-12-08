@@ -17,7 +17,11 @@ type AuditInput = {
     | "lead"
     | "contact"
     | "pipeline_stage"
-    | "custom_field";
+    | "custom_field"
+    | "invoice"
+    | "quote"
+    | "payment"
+    | "expense";
   entityId: string;
   summary: string;
   meta?: Record<string, unknown>;
@@ -32,7 +36,7 @@ type NotifyInput = {
   userIds: Iterable<string>;
   /** Null when nobody signed in caused it, such as a public enquiry. */
   actorId: string | null;
-  kind: "assigned" | "comment" | "status" | "lead" | "deal";
+  kind: "assigned" | "comment" | "status" | "lead" | "deal" | "expense";
   title: string;
   link: string;
 };

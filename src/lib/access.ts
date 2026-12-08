@@ -4,7 +4,7 @@
  */
 import type { Role } from "@/db/schema";
 
-export type Actor = { id: string; role: Role; clientId: string | null; salesAccess?: boolean };
+export type Actor = { id: string; role: Role; clientId: string | null; salesAccess?: boolean; financeAccess?: boolean };
 
 export const isStaff = (role: Role): boolean => role !== "client";
 export const isAdmin = (role: Role): boolean => role === "owner" || role === "admin";
@@ -17,6 +17,20 @@ export const isAdmin = (role: Role): boolean => role === "owner" || role === "ad
 export function canUseSales(actor: Pick<Actor, "role" | "salesAccess">): boolean {
   if (!isStaff(actor.role)) return false;
   return isAdmin(actor.role) || actor.salesAccess === true;
+}
+
+/**
+ * Finance holds invoices, payments, cost rates and profit, so it is opt-in
+ * for members in the same way as Sales.
+ */
+export function canUseFinance(actor: Pick<Actor, "role" | "financeAccess">): boolean {
+  if (!isStaff(actor.role)) return false;
+  return isAdmin(actor.role) || actor.financeAccess === true;
+}
+
+/** Quotes are written by sales people and billed by finance, so either access opens them. */
+export function canUseQuotes(actor: Pick<Actor, "role" | "salesAccess" | "financeAccess">): boolean {
+  return canUseSales(actor) || canUseFinance(actor);
 }
 
 type ProjectAccess = { clientId: string | null; clientVisible: boolean; archivedAt: Date | null };
