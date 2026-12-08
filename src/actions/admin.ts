@@ -10,11 +10,10 @@ import { assignableRoles, canManageUser } from "@/lib/access";
 import { audit } from "@/lib/audit";
 import { destroyAllSessions, requireAdmin, requireUser } from "@/lib/auth";
 import { isHexColor } from "@/lib/brand";
+import { isUniqueViolation } from "@/lib/db-errors";
 import { fail, firstIssue, formValues, zEmail, zId, zName, zOptionalId, type FormState } from "@/lib/forms";
 import { isValidTimeZone } from "@/lib/format";
 import { hashPassword, passwordProblem } from "@/lib/password";
-
-const isUniqueViolation = (err: unknown) => (err as { code?: string }).code === "23505";
 
 // Users ----------------------------------------------------------------------
 
@@ -151,6 +150,23 @@ export async function resetPasswordAction(_prev: FormState, formData: FormData):
   });
   refresh();
   return { ok: `${target.name} must sign in with the new temporary password.` };
+}
+
+/** Lets a member into the Sales module, or takes that away. Owners and admins always have it. */
+export async function setSalesAccessAction(userId: string, allowed: boolean): Promise<FormState> {
+  const admin = await requireAdmin();
+  const target = await manageableUser(admin.id, admin.role, userId);
+  if (!target || target.role !== "member") return fail("Sales access can only be changed for members.");
+  await db.update(users).set({ salesAccess: allowed === true }).where(eq(users.id, target.id));
+  await audit({
+    actorId: admin.id,
+    action: "user.sales_access",
+    entityType: "user",
+    entityId: target.id,
+    summary: `${allowed ? "gave" : "removed"} Sales access ${allowed ? "to" : "from"} ${target.name}`,
+  });
+  refresh();
+  return {};
 }
 
 // Workspace settings ---------------------------------------------------------

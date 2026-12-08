@@ -35,7 +35,7 @@ import {
   users,
   type Priority,
 } from "@/db/schema";
-import { canViewProject, isAdmin, isStaff } from "./access";
+import { canUseSales, canViewProject, isAdmin, isStaff } from "./access";
 import type { SessionUser } from "./auth";
 import { addDays, escapeLike } from "./format";
 
@@ -62,6 +62,7 @@ export async function listUsers() {
       email: users.email,
       role: users.role,
       isActive: users.isActive,
+      salesAccess: users.salesAccess,
       clientId: users.clientId,
       clientName: clients.name,
       lastLoginAt: users.lastLoginAt,
@@ -74,7 +75,14 @@ export async function listUsers() {
 
 // Clients --------------------------------------------------------------------
 
-export async function listClients(opts: { includeArchived?: boolean } = {}) {
+/**
+ * Clients by default. Prospects (companies still in the sales pipeline) are
+ * returned only when asked for, and pages ask only for people with Sales access.
+ */
+export async function listClients(
+  opts: { includeArchived?: boolean; lifecycle?: "client" | "prospect" | "all" } = {},
+) {
+  const lifecycle = opts.lifecycle ?? "client";
   const projectCounts = db
     .select({ clientId: projects.clientId, n: count.as("n") })
     .from(projects)
@@ -87,12 +95,18 @@ export async function listClients(opts: { includeArchived?: boolean } = {}) {
       name: clients.name,
       contactName: clients.contactName,
       contactEmail: clients.contactEmail,
+      lifecycle: clients.lifecycle,
       archivedAt: clients.archivedAt,
       projectCount: sql<number>`coalesce(${projectCounts.n}, 0)`,
     })
     .from(clients)
     .leftJoin(projectCounts, eq(projectCounts.clientId, clients.id))
-    .where(opts.includeArchived ? undefined : isNull(clients.archivedAt))
+    .where(
+      and(
+        opts.includeArchived ? undefined : isNull(clients.archivedAt),
+        lifecycle === "all" ? undefined : eq(clients.lifecycle, lifecycle),
+      ),
+    )
     .orderBy(asc(clients.name));
 }
 
@@ -169,7 +183,9 @@ export async function getProject(user: SessionUser, id: string) {
     .where(eq(projects.id, id))
     .limit(1);
   if (!row || !canViewProject(user, row.project)) return null;
-  return { ...row.project, clientName: row.clientName };
+  // The agreed fee is Sales information; it is blanked for everyone else.
+  const contractValue = canUseSales(user) ? row.project.contractValue : null;
+  return { ...row.project, contractValue, clientName: row.clientName };
 }
 
 export type StatusRow = typeof statuses.$inferSelect;
@@ -512,7 +528,8 @@ export async function listRecentActivity(limit = 12) {
     })
     .from(auditLog)
     .leftJoin(users, eq(auditLog.actorId, users.id))
-    .where(inArray(auditLog.entityType, ["task", "project", "client"]))
+    // Prospect entries belong to Sales and stay off the shared home page.
+    .where(and(inArray(auditLog.entityType, ["task", "project", "client"]), sql`${auditLog.action} not like 'prospect.%'`))
     .orderBy(desc(auditLog.createdAt))
     .limit(limit);
 }
@@ -559,7 +576,13 @@ export async function searchAll(user: SessionUser, query: string) {
     db
       .select({ id: clients.id, name: clients.name })
       .from(clients)
-      .where(and(isNull(clients.archivedAt), ilike(clients.name, pattern)))
+      .where(
+        and(
+          isNull(clients.archivedAt),
+          ilike(clients.name, pattern),
+          canUseSales(user) ? undefined : eq(clients.lifecycle, "client"),
+        ),
+      )
       .orderBy(asc(clients.name))
       .limit(10),
   ]);

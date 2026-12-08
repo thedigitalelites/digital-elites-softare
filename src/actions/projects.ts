@@ -17,6 +17,8 @@ import {
 import { audit } from "@/lib/audit";
 import { requireAdmin, requireStaff } from "@/lib/auth";
 import { isHexColor } from "@/lib/brand";
+import { isUniqueViolation } from "@/lib/db-errors";
+import { insertProject } from "@/lib/project-create";
 import {
   fail,
   firstIssue,
@@ -30,14 +32,6 @@ import {
   type FormState,
 } from "@/lib/forms";
 
-const DEFAULT_STATUSES = [
-  { name: "To do", category: "todo", color: "#8A8780" },
-  { name: "In progress", category: "in_progress", color: "#2F7DE1" },
-  { name: "In review", category: "in_progress", color: "#D99A00" },
-  { name: "Done", category: "done", color: "#189E73" },
-] as const;
-
-const isUniqueViolation = (err: unknown) => (err as { code?: string }).code === "23505";
 
 // Clients --------------------------------------------------------------------
 
@@ -134,27 +128,7 @@ export async function createProjectAction(_prev: FormState, formData: FormData):
 
   let projectId: string;
   try {
-    projectId = await db.transaction(async (tx) => {
-      const [project] = await tx
-        .insert(projects)
-        .values({ ...values, createdBy: user.id })
-        .returning({ id: projects.id });
-      await tx.insert(statuses).values(
-        DEFAULT_STATUSES.map((s, position) => ({ ...s, projectId: project.id, position })),
-      );
-      await tx.insert(lists).values({ projectId: project.id, name: "General", position: 0 });
-      await audit(
-        {
-          actorId: user.id,
-          action: "project.create",
-          entityType: "project",
-          entityId: project.id,
-          summary: `created the project ${values.name}`,
-        },
-        tx,
-      );
-      return project.id;
-    });
+    projectId = await db.transaction((tx) => insertProject(tx, values, user.id));
   } catch (err) {
     if (isUniqueViolation(err)) return fail(`The key ${values.key} is already used by another project.`);
     throw err;

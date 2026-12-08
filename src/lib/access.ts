@@ -4,10 +4,20 @@
  */
 import type { Role } from "@/db/schema";
 
-export type Actor = { id: string; role: Role; clientId: string | null };
+export type Actor = { id: string; role: Role; clientId: string | null; salesAccess?: boolean };
 
 export const isStaff = (role: Role): boolean => role !== "client";
 export const isAdmin = (role: Role): boolean => role === "owner" || role === "admin";
+
+/**
+ * Sales holds deal values and prospect details, so it is opt-in for members:
+ * owners and admins always have it, a member needs it granted on the Team
+ * page, and client users never do.
+ */
+export function canUseSales(actor: Pick<Actor, "role" | "salesAccess">): boolean {
+  if (!isStaff(actor.role)) return false;
+  return isAdmin(actor.role) || actor.salesAccess === true;
+}
 
 type ProjectAccess = { clientId: string | null; clientVisible: boolean; archivedAt: Date | null };
 

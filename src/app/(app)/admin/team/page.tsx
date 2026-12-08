@@ -3,6 +3,7 @@ import Link from "next/link";
 import { setUserActiveAction } from "@/actions/admin";
 import { ResetPasswordForm, RoleSelect, TeamMemberForm } from "@/components/admin-forms";
 import { ActionButton, ConfirmButton } from "@/components/forms";
+import { SalesAccessSwitch } from "@/components/sales-forms";
 import { Avatar, PageHeader } from "@/components/ui";
 import { assignableRoles, canManageUser } from "@/lib/access";
 import { requireAdmin } from "@/lib/auth";
@@ -23,15 +24,19 @@ export default async function TeamPage() {
 
   return (
     <div className="max-w-5xl">
-      <PageHeader title="Team" description="Who can sign in, what they can do, and when they last did." />
+      <PageHeader
+        title="Team"
+        description="Who can sign in, what they can do, and when they last did. Sales holds deal values and prospects, so members see it only when you switch it on for them."
+      />
 
       <div className="mb-8 overflow-x-auto">
-        <table className="table min-w-[48rem]">
+        <table className="table min-w-[54rem]">
           <thead>
             <tr>
               <th>Name</th>
               <th>Email</th>
               <th>Role</th>
+              <th>Sales access</th>
               <th>Last signed in</th>
               <th>Account</th>
             </tr>
@@ -54,6 +59,19 @@ export default async function TeamPage() {
                       <RoleSelect userId={u.id} role={u.role as "admin" | "member"} name={u.name} />
                     ) : (
                       ROLE_LABEL[u.role]
+                    )}
+                  </td>
+                  <td>
+                    {u.role === "member" ? (
+                      manageable && u.isActive ? (
+                        <SalesAccessSwitch userId={u.id} name={u.name} allowed={u.salesAccess} />
+                      ) : u.salesAccess ? (
+                        "Yes"
+                      ) : (
+                        <span className="text-faint">No</span>
+                      )
+                    ) : (
+                      <span className="text-muted">Always</span>
                     )}
                   </td>
                   <td className="text-body">

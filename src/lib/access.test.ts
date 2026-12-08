@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { assignableRoles, canEditTimeEntry, canManageUser, canViewProject, isAdmin, isStaff, type Actor } from "./access";
+import {
+  assignableRoles,
+  canEditTimeEntry,
+  canManageUser,
+  canUseSales,
+  canViewProject,
+  isAdmin,
+  isStaff,
+  type Actor,
+} from "./access";
 
 const owner: Actor = { id: "o", role: "owner", clientId: null };
 const admin: Actor = { id: "a", role: "admin", clientId: null };
@@ -66,5 +75,22 @@ describe("user management", () => {
     expect(canManageUser(admin, { id: "m", role: "member" })).toBe(true);
     expect(canManageUser(admin, { id: "c", role: "client" })).toBe(true);
     expect(canManageUser(member, { id: "c", role: "client" })).toBe(false);
+  });
+});
+
+describe("canUseSales", () => {
+  it("is always on for owners and admins", () => {
+    expect(canUseSales({ role: "owner" })).toBe(true);
+    expect(canUseSales({ role: "admin", salesAccess: false })).toBe(true);
+  });
+
+  it("is opt-in for members", () => {
+    expect(canUseSales({ role: "member" })).toBe(false);
+    expect(canUseSales({ role: "member", salesAccess: false })).toBe(false);
+    expect(canUseSales({ role: "member", salesAccess: true })).toBe(true);
+  });
+
+  it("is never on for client users, even if the flag is set", () => {
+    expect(canUseSales({ role: "client", salesAccess: true })).toBe(false);
   });
 });
