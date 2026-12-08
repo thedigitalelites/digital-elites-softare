@@ -35,6 +35,10 @@ export const customFieldEntityEnum = pgEnum("custom_field_entity", ["deal", "con
 export const quoteStatusEnum = pgEnum("quote_status", ["draft", "sent", "accepted", "declined"]);
 export const invoiceStatusEnum = pgEnum("invoice_status", ["draft", "sent", "paid", "void"]);
 export const expenseStatusEnum = pgEnum("expense_status", ["submitted", "approved", "rejected"]);
+export const employmentTypeEnum = pgEnum("employment_type", ["full_time", "part_time", "contractor", "intern"]);
+export const leaveStatusEnum = pgEnum("leave_status", ["pending", "approved", "rejected", "cancelled"]);
+export const checklistKindEnum = pgEnum("checklist_kind", ["onboarding", "offboarding", "other"]);
+export const payPeriodEnum = pgEnum("pay_period", ["hour", "month", "year"]);
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 
@@ -69,6 +73,8 @@ export const workspace = pgTable("workspace", {
   invoiceFooter: text("invoice_footer").notNull().default(""),
   /** Hourly rate in minor units, used to bill tracked time when a project has no rate of its own. */
   defaultHourlyRate: bigint("default_hourly_rate", { mode: "number" }).notNull().default(0),
+  /** Days that are not working days, as weekday numbers where 0 is Sunday. Leave is not counted on them. */
+  weekendDays: jsonb("weekend_days").$type<number[]>().notNull().default([0, 6]),
   createdAt: createdAt(),
 });
 
@@ -106,6 +112,8 @@ export const users = pgTable(
     salesAccess: boolean("sales_access").notNull().default(false),
     /** Lets a member use the Finance module. Owners and admins always can. */
     financeAccess: boolean("finance_access").notNull().default(false),
+    /** Lets a member do HR work: employee records, leave decisions, attendance and pay records. */
+    peopleAccess: boolean("people_access").notNull().default(false),
     /** What an hour of this person's time costs the business, in minor units. Used for project profit. */
     costRate: bigint("cost_rate", { mode: "number" }),
     mustChangePassword: boolean("must_change_password").notNull().default(false),
@@ -597,6 +605,149 @@ export const expenses = pgTable(
   ],
 );
 
+// People -----------------------------------------------------------------------
+
+/** The employment record of a team member. One row per user; created the first time it is edited. */
+export const employees = pgTable("employees", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  jobTitle: text("job_title").notNull().default(""),
+  department: text("department").notNull().default(""),
+  employmentType: employmentTypeEnum("employment_type").notNull().default("full_time"),
+  startDate: date("start_date"),
+  endDate: date("end_date"),
+  managerId: uuid("manager_id").references(() => users.id, { onDelete: "set null" }),
+  // Contact details the person keeps up to date themselves.
+  phone: text("phone").notNull().default(""),
+  personalEmail: text("personal_email").notNull().default(""),
+  address: text("address").notNull().default(""),
+  emergencyName: text("emergency_name").notNull().default(""),
+  emergencyPhone: text("emergency_phone").notNull().default(""),
+  /** Seen only by people with People access, never by the employee. */
+  hrNotes: text("hr_notes").notNull().default(""),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const leaveTypes = pgTable("leave_types", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  /** Yearly allowance in half days, so 20 days is 40. Zero means no fixed allowance. */
+  allowance: integer("allowance").notNull().default(0),
+  paid: boolean("paid").notNull().default(true),
+  position: integer("position").notNull().default(0),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+});
+
+export const leaveRequests = pgTable(
+  "leave_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    typeId: uuid("type_id")
+      .notNull()
+      .references(() => leaveTypes.id, { onDelete: "restrict" }),
+    startDate: date("start_date").notNull(),
+    endDate: date("end_date").notNull(),
+    /** Working time taken, in half days, fixed when the request is made. */
+    halfDays: integer("half_days").notNull(),
+    reason: text("reason").notNull().default(""),
+    status: leaveStatusEnum("status").notNull().default("pending"),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [index("leave_requests_user_idx").on(t.userId, t.startDate), index("leave_requests_status_idx").on(t.status, t.startDate)],
+);
+
+export const holidays = pgTable("holidays", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  day: date("day").notNull().unique(),
+  name: text("name").notNull(),
+});
+
+/** One row per check-in. An open row has no check-out time. */
+export const attendance = pgTable(
+  "attendance",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The working day it counts towards, in the workspace time zone. */
+    workDate: date("work_date").notNull(),
+    checkIn: timestamp("check_in", { withTimezone: true }).notNull(),
+    checkOut: timestamp("check_out", { withTimezone: true }),
+    /** Set when someone with People access corrected the times by hand. */
+    editedBy: uuid("edited_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    index("attendance_user_date_idx").on(t.userId, t.workDate),
+    index("attendance_date_idx").on(t.workDate),
+    uniqueIndex("attendance_one_open").on(t.userId).where(sql`${t.checkOut} is null`),
+  ],
+);
+
+export const checklistTemplates = pgTable("checklist_templates", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  kind: checklistKindEnum("kind").notNull().default("onboarding"),
+  items: jsonb("items").$type<string[]>().notNull().default([]),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+});
+
+/** A checklist started for one person, copied from a template so later template edits do not change it. */
+export const checklists = pgTable(
+  "checklists",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    kind: checklistKindEnum("kind").notNull().default("onboarding"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("checklists_user_idx").on(t.userId)],
+);
+
+export const checklistItems = pgTable(
+  "checklist_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    checklistId: uuid("checklist_id")
+      .notNull()
+      .references(() => checklists.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    position: integer("position").notNull().default(0),
+    doneAt: timestamp("done_at", { withTimezone: true }),
+    doneBy: uuid("done_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("checklist_items_checklist_idx").on(t.checklistId, t.position)],
+);
+
+/** Pay history. Each row is what the person was paid from its date until the next row. */
+export const compensation = pgTable(
+  "compensation",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    effectiveDate: date("effective_date").notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    period: payPeriodEnum("period").notNull().default("month"),
+    note: text("note").notNull().default(""),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("compensation_user_idx").on(t.userId, t.effectiveDate)],
+);
+
 export type Role = (typeof roleEnum.enumValues)[number];
 export type ProjectStatus = (typeof projectStatusEnum.enumValues)[number];
 export type StatusCategory = (typeof statusCategoryEnum.enumValues)[number];
@@ -612,3 +763,7 @@ export type CustomValues = Record<string, string | boolean>;
 export type QuoteStatus = (typeof quoteStatusEnum.enumValues)[number];
 export type InvoiceStatus = (typeof invoiceStatusEnum.enumValues)[number];
 export type ExpenseStatus = (typeof expenseStatusEnum.enumValues)[number];
+export type EmploymentType = (typeof employmentTypeEnum.enumValues)[number];
+export type LeaveStatus = (typeof leaveStatusEnum.enumValues)[number];
+export type ChecklistKind = (typeof checklistKindEnum.enumValues)[number];
+export type PayPeriod = (typeof payPeriodEnum.enumValues)[number];

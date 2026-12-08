@@ -13,9 +13,19 @@ import { randomBytes } from "node:crypto";
 import { asc, eq, sql } from "drizzle-orm";
 import { db, pool, type Tx } from "../src/db/client";
 import { computeTotals, type Line } from "../src/lib/finance";
+import { weekdayOf, workingHalfDays } from "../src/lib/people";
 import {
   activities,
+  attendance,
   auditLog,
+  checklistItems,
+  checklistTemplates,
+  checklists,
+  compensation,
+  employees,
+  holidays,
+  leaveRequests,
+  leaveTypes,
   clients,
   comments,
   contacts,
@@ -290,6 +300,70 @@ async function seedFinance(tx: Tx, ctx: { team: { id: string }[]; clientIds: str
   ]);
 }
 
+/** People demo data: records, a reporting line, leave in each state, a week of attendance, a checklist and pay. */
+async function seedPeople(tx: Tx, ctx: { team: { id: string }[]; today: string }) {
+  const { team, today } = ctx;
+  const [owner, priya, tomas, aisha] = team;
+  await tx.insert(employees).values([
+    { userId: owner.id, jobTitle: "Managing director", department: "Leadership", startDate: "2021-03-01", phone: "+1 555 0100" },
+    { userId: priya.id, jobTitle: "Operations lead", department: "Delivery", startDate: "2022-06-13", managerId: owner.id, phone: "+1 555 0101" },
+    { userId: tomas.id, jobTitle: "Account manager", department: "Sales", startDate: "2023-09-04", managerId: priya.id, phone: "+1 555 0102", emergencyName: "Maria Lind, sister", emergencyPhone: "+1 555 0190" },
+    { userId: aisha.id, jobTitle: "Designer", department: "Delivery", startDate: addDays(today, -20), managerId: priya.id, employmentType: "part_time" },
+  ]);
+
+  const year = today.slice(0, 4);
+  const publicDays = [`${year}-12-25`, `${Number(year) + 1}-01-01`];
+  await tx.insert(holidays).values([
+    { day: publicDays[0], name: "Winter holiday" },
+    { day: publicDays[1], name: "New Year's Day" },
+  ]);
+  const types = await tx.select().from(leaveTypes).orderBy(asc(leaveTypes.position));
+  const [annual, sick] = types;
+  const count = (start: string, end: string) => workingHalfDays(start, end, { weekendDays: [0, 6], holidays: publicDays });
+  /** The next Monday strictly after `from`. */
+  const nextMonday = (from: string) => {
+    let day = addDays(from, 1);
+    while (weekdayOf(day) !== 1) day = addDays(day, 1);
+    return day;
+  };
+  const monday = nextMonday(today);
+  const later = nextMonday(addDays(monday, 7));
+  const past = nextMonday(addDays(today, -28));
+  await tx.insert(leaveRequests).values([
+    { userId: tomas.id, typeId: annual.id, startDate: monday, endDate: addDays(monday, 2), halfDays: count(monday, addDays(monday, 2)), reason: "Family visit", status: "approved", decidedBy: priya.id, decidedAt: new Date(Date.now() - 3 * DAY) },
+    { userId: aisha.id, typeId: annual.id, startDate: later, endDate: addDays(later, 1), halfDays: count(later, addDays(later, 1)), reason: "Moving flat" },
+    { userId: priya.id, typeId: sick.id, startDate: past, endDate: past, halfDays: count(past, past), status: "approved", decidedBy: owner.id, decidedAt: new Date(Date.now() - 20 * DAY) },
+  ]);
+
+  // The last five working days, nine to half past five in the demo time zone's morning.
+  const worked: (typeof attendance.$inferInsert)[] = [];
+  let day = addDays(today, -1);
+  for (let found = 0; found < 5; day = addDays(day, -1)) {
+    if ([0, 6].includes(weekdayOf(day))) continue;
+    found += 1;
+    for (const person of [tomas, aisha]) {
+      worked.push({ userId: person.id, workDate: day, checkIn: new Date(`${day}T04:00:00Z`), checkOut: new Date(`${day}T12:30:00Z`) });
+    }
+  }
+  await tx.insert(attendance).values(worked);
+
+  const starter = ["Send the contract and get it signed", "Create email and app accounts", "Order laptop and equipment", "Introduce to the team", "Walk through how we run projects", "First-week check-in with manager"];
+  await tx.insert(checklistTemplates).values([
+    { name: "New starter", kind: "onboarding", items: starter },
+    { name: "Leaver", kind: "offboarding", items: ["Confirm the last working day", "Hand over open projects", "Remove access to accounts", "Collect equipment", "Exit conversation"] },
+  ]);
+  const [list] = await tx.insert(checklists).values({ userId: aisha.id, name: "New starter", kind: "onboarding", createdBy: priya.id }).returning({ id: checklists.id });
+  await tx.insert(checklistItems).values(
+    starter.map((label, position) => ({ checklistId: list.id, label, position, doneAt: position < 3 ? new Date(Date.now() - (18 - position) * DAY) : null, doneBy: position < 3 ? priya.id : null })),
+  );
+
+  await tx.insert(compensation).values([
+    { userId: tomas.id, effectiveDate: "2023-09-04", amount: 290_000, period: "month", note: "Starting pay", createdBy: owner.id },
+    { userId: tomas.id, effectiveDate: `${Number(year) - 1}-10-01`, amount: 320_000, period: "month", note: "Annual review", createdBy: owner.id },
+    { userId: aisha.id, effectiveDate: addDays(today, -20), amount: 2800, period: "hour", note: "Starting pay", createdBy: owner.id },
+  ]);
+}
+
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set.");
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(users);
@@ -545,6 +619,7 @@ async function main() {
 
     await seedSales(tx, { team, clientIds: clientRows.map((c) => c.id), today });
     await seedFinance(tx, { team, clientIds: clientRows.map((c) => c.id), today });
+    await seedPeople(tx, { team, today });
   });
 
   console.log("Demo workspace created.");

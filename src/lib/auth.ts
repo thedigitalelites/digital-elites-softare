@@ -6,7 +6,7 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { db } from "@/db/client";
 import { sessions, users, type Role } from "@/db/schema";
-import { canUseFinance, canUseQuotes, canUseSales, isAdmin, isStaff } from "./access";
+import { canUseFinance, canUsePeople, canUseQuotes, canUseSales, isAdmin, isStaff } from "./access";
 
 export const SESSION_COOKIE = "tde_session";
 const SESSION_DAYS = 30;
@@ -19,6 +19,7 @@ export type SessionUser = {
   clientId: string | null;
   salesAccess: boolean;
   financeAccess: boolean;
+  peopleAccess: boolean;
   mustChangePassword: boolean;
 };
 
@@ -75,6 +76,7 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
       clientId: users.clientId,
       salesAccess: users.salesAccess,
       financeAccess: users.financeAccess,
+      peopleAccess: users.peopleAccess,
       mustChangePassword: users.mustChangePassword,
     })
     .from(sessions)
@@ -128,6 +130,13 @@ export async function requireSales(): Promise<SessionUser> {
 export async function requireFinance(): Promise<SessionUser> {
   const user = await requireStaff();
   if (!canUseFinance(user)) notFound();
+  return user;
+}
+
+/** Someone with People access, for HR pages. Anyone else gets a 404. */
+export async function requirePeople(): Promise<SessionUser> {
+  const user = await requireStaff();
+  if (!canUsePeople(user)) notFound();
   return user;
 }
 

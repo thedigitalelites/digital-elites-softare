@@ -3,12 +3,14 @@
 import {
   Building2,
   CalendarCheck,
+  CalendarClock,
   ChartColumn,
   Clock,
   Contact,
   FileText,
   FolderKanban,
   House,
+  IdCard,
   Inbox,
   Kanban,
   Landmark,
@@ -18,6 +20,8 @@ import {
   Settings,
   SlidersHorizontal,
   Square,
+  TreePalm,
+  UserCog,
   UserPlus,
   Users,
   Wallet,
@@ -58,6 +62,13 @@ const SALES: NavItem[] = [
 const QUOTES: NavItem = { href: "/quotes", label: "Quotes", icon: FileText };
 const EXPENSES: NavItem = { href: "/expenses", label: "Expenses", icon: Wallet };
 
+/** For everyone on the team: the directory, their own leave and their own attendance. */
+const PEOPLE: NavItem[] = [
+  { href: "/people", label: "People", icon: IdCard },
+  { href: "/leave", label: "Time off", icon: TreePalm },
+  { href: "/attendance", label: "Attendance", icon: CalendarClock },
+];
+
 const FINANCE: NavItem[] = [
   { href: "/finance", label: "Invoices", icon: ReceiptText, exact: true, also: ["/finance/invoices"] },
   { href: "/finance/reports", label: "Reports", icon: ChartColumn },
@@ -67,11 +78,11 @@ const ADMIN: NavItem[] = [
   { href: "/admin/team", label: "Team", icon: Users },
   { href: "/admin/sales", label: "Sales settings", icon: SlidersHorizontal },
   { href: "/admin/finance", label: "Finance settings", icon: Landmark },
+  { href: "/admin/people", label: "People settings", icon: UserCog },
   { href: "/admin/audit", label: "Audit log", icon: ScrollText },
   { href: "/admin/settings", label: "Settings", icon: Settings },
 ];
 
-const PLANNED = ["Employee"];
 
 /**
  * The sections a person sees. Quotes sit with Sales for people who sell, and
@@ -80,6 +91,7 @@ const PLANNED = ["Employee"];
 function sections(access: { sales: boolean; finance: boolean; admin: boolean }) {
   return {
     main: [...MAIN, EXPENSES],
+    people: PEOPLE,
     sales: access.sales ? [...SALES.slice(0, 2), QUOTES, ...SALES.slice(2)] : [],
     finance: access.finance ? [FINANCE[0], ...(access.sales ? [] : [QUOTES]), ...FINANCE.slice(1)] : [],
     admin: access.admin ? ADMIN : [],
@@ -117,7 +129,8 @@ function NavLink({ item, active, badge }: { item: NavItem; active: boolean; badg
 
 /**
  * Sidebar navigation. `sales`, `finance` and `admin` add those sections. The
- * badges count unread inbox items, new leads, and expenses waiting for a decision.
+ * badges count unread inbox items, new leads, expenses waiting for a decision,
+ * and leave requests the reader can approve.
  */
 export function SideNav({
   admin,
@@ -126,6 +139,7 @@ export function SideNav({
   unread,
   newLeads,
   pendingExpenses,
+  leaveToDecide,
 }: {
   admin: boolean;
   sales: boolean;
@@ -133,6 +147,7 @@ export function SideNav({
   unread: number;
   newLeads: number;
   pendingExpenses: number;
+  leaveToDecide: number;
 }) {
   const pathname = usePathname();
   const isActive = (item: NavItem) => isCurrent(item, pathname);
@@ -149,6 +164,14 @@ export function SideNav({
             badge={item.href === "/inbox" ? unread : item.href === "/expenses" ? pendingExpenses : undefined}
           />
         ))}
+      </div>
+      <div>
+        <p className="mb-1 px-2.5 text-[0.86rem] font-semibold text-muted">People</p>
+        <div className="flex flex-col gap-0.5">
+          {nav.people.map((item) => (
+            <NavLink key={item.href} item={item} active={isActive(item)} badge={item.href === "/leave" ? leaveToDecide : undefined} />
+          ))}
+        </div>
       </div>
       {sales ? (
         <div>
@@ -185,16 +208,6 @@ export function SideNav({
           </div>
         </div>
       ) : null}
-      <div>
-        <p className="mb-1 px-2.5 text-[0.86rem] font-semibold text-muted">Planned modules</p>
-        <ul className="flex flex-col">
-          {PLANNED.map((name) => (
-            <li key={name} className="flex h-8 items-center px-2.5 text-faint">
-              {name}
-            </li>
-          ))}
-        </ul>
-      </div>
     </nav>
   );
 }
@@ -203,7 +216,7 @@ export function SideNav({
 export function MobileNav({ admin, sales, finance }: { admin: boolean; sales: boolean; finance: boolean }) {
   const pathname = usePathname();
   const nav = sections({ sales, finance, admin });
-  const items = [...nav.main, ...nav.sales, ...nav.finance, ...nav.admin];
+  const items = [...nav.main, ...nav.people, ...nav.sales, ...nav.finance, ...nav.admin];
   return (
     <nav aria-label="Main" className="flex gap-1 overflow-x-auto border-b border-line px-3 py-2 md:hidden print:hidden">
       {items.map((item) => {

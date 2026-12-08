@@ -21,7 +21,12 @@ type AuditInput = {
     | "invoice"
     | "quote"
     | "payment"
-    | "expense";
+    | "expense"
+    | "employee"
+    | "leave"
+    | "attendance"
+    | "checklist"
+    | "compensation";
   entityId: string;
   summary: string;
   meta?: Record<string, unknown>;
@@ -36,7 +41,7 @@ type NotifyInput = {
   userIds: Iterable<string>;
   /** Null when nobody signed in caused it, such as a public enquiry. */
   actorId: string | null;
-  kind: "assigned" | "comment" | "status" | "lead" | "deal" | "expense";
+  kind: "assigned" | "comment" | "status" | "lead" | "deal" | "expense" | "leave";
   title: string;
   link: string;
 };

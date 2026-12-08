@@ -64,6 +64,7 @@ export async function listUsers() {
       isActive: users.isActive,
       salesAccess: users.salesAccess,
       financeAccess: users.financeAccess,
+      peopleAccess: users.peopleAccess,
       costRate: users.costRate,
       clientId: users.clientId,
       clientName: clients.name,

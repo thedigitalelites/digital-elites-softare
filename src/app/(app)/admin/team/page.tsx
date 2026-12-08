@@ -4,6 +4,7 @@ import { setUserActiveAction } from "@/actions/admin";
 import { ResetPasswordForm, RoleSelect, TeamMemberForm } from "@/components/admin-forms";
 import { ActionButton, ConfirmButton } from "@/components/forms";
 import { CostRateForm, FinanceAccessSwitch } from "@/components/finance-forms";
+import { PeopleAccessSwitch } from "@/components/people-forms";
 import { SalesAccessSwitch } from "@/components/sales-forms";
 import { Avatar, PageHeader } from "@/components/ui";
 import { assignableRoles, canManageUser } from "@/lib/access";
@@ -27,11 +28,11 @@ export default async function TeamPage() {
     <div className="max-w-5xl">
       <PageHeader
         title="Team"
-        description="Who can sign in, what they can do, and when they last did. Sales and Finance hold deal values, invoices and profit, so members see them only when you switch them on. Hourly cost is what an hour of someone's time costs the business; it is used for project profit and shown only here."
+        description="Who can sign in, what they can do, and when they last did. Sales and Finance hold deal values, invoices and profit, and People access opens everyone's records, leave and pay, so members get each only when you switch it on. Hourly cost is what an hour of someone's time costs the business; it is used for project profit and shown only here."
       />
 
       <div className="mb-8 overflow-x-auto">
-        <table className="table min-w-[70rem]">
+        <table className="table min-w-[78rem]">
           <thead>
             <tr>
               <th>Name</th>
@@ -39,6 +40,7 @@ export default async function TeamPage() {
               <th>Role</th>
               <th>Sales access</th>
               <th>Finance access</th>
+              <th>People access</th>
               <th>Hourly cost</th>
               <th>Last signed in</th>
               <th>Account</th>
@@ -82,6 +84,19 @@ export default async function TeamPage() {
                       manageable && u.isActive ? (
                         <FinanceAccessSwitch userId={u.id} name={u.name} allowed={u.financeAccess} />
                       ) : u.financeAccess ? (
+                        "Yes"
+                      ) : (
+                        <span className="text-faint">No</span>
+                      )
+                    ) : (
+                      <span className="text-muted">Always</span>
+                    )}
+                  </td>
+                  <td>
+                    {u.role === "member" ? (
+                      manageable && u.isActive ? (
+                        <PeopleAccessSwitch userId={u.id} name={u.name} allowed={u.peopleAccess} />
+                      ) : u.peopleAccess ? (
                         "Yes"
                       ) : (
                         <span className="text-faint">No</span>

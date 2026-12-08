@@ -187,6 +187,23 @@ export async function setFinanceAccessAction(userId: string, allowed: boolean): 
   return {};
 }
 
+/** Lets a member do HR work, or takes that away. Owners and admins always can. */
+export async function setPeopleAccessAction(userId: string, allowed: boolean): Promise<FormState> {
+  const admin = await requireAdmin();
+  const target = await manageableUser(admin.id, admin.role, userId);
+  if (!target || target.role !== "member") return fail("People access can only be changed for members.");
+  await db.update(users).set({ peopleAccess: allowed === true }).where(eq(users.id, target.id));
+  await audit({
+    actorId: admin.id,
+    action: "user.people_access",
+    entityType: "user",
+    entityId: target.id,
+    summary: `${allowed ? "gave" : "removed"} People access ${allowed ? "to" : "from"} ${target.name}`,
+  });
+  refresh();
+  return {};
+}
+
 /**
  * Sets what an hour of someone's time costs the business. It feeds project
  * profit in Finance reports and is shown nowhere else. Empty clears it.

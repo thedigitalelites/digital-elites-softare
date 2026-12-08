@@ -1,9 +1,9 @@
 # The Digital Elites business suite
 
-An own-branded workspace for running an agency: sales, projects, time and finance today, with an employee
-module planned on the same foundation. Built with Next.js 16, TypeScript and PostgreSQL.
+An own-branded workspace for running an agency: sales, projects, time, finance and the team's own records,
+all on one foundation. Built with Next.js 16, TypeScript and PostgreSQL.
 
-Three milestones are in: the shared foundation with the Projects module, the Sales module, and Finance.
+Four milestones are in: the shared foundation with the Projects module, then Sales, Finance and Employee.
 
 ## What works now
 
@@ -60,6 +60,25 @@ Three milestones are in: the shared foundation with the Projects module, the Sal
 - Business details, tax name and rate, payment terms, number prefixes and the invoice footer are set in
   Admin > Finance settings.
 
+**Employee**
+
+- A directory of the team: job title, department, manager, work email and phone
+- An employee record for each person. Contact details are kept by the person themselves; employment details
+  and HR notes are kept by HR.
+- Time off: kinds of leave with a yearly allowance, requests counted in working days (weekends and public
+  holidays inside the dates are skipped, half days allowed), balances per year, and approval by the person's
+  manager or HR. Rejecting needs a reason. Nobody but the owner can approve their own request.
+- "Who is away" for the whole team, showing names and dates only, never the kind of leave or the reason
+- Attendance: check in and check out from the app, one open check-in per person, monthly totals; HR can
+  correct or delete an entry
+- Checklists for people joining and leaving, built from templates and ticked off on the person's record
+- Pay records with a start date for each change, seen only by the person and by HR
+- Reports: headcount by department and employment type, leave taken and left, attendance this month; CSV
+  exports of the team list and a year of leave
+- People access per person, switched on from the Team page like Sales and Finance. It is the "HR" in this
+  list. Kinds of leave, the working week, public holidays and checklist templates are set in
+  Admin > People settings.
+
 **Client portal**
 
 - Client users sign in to a separate portal and see only their own client's shared projects
@@ -86,7 +105,11 @@ These are in the scope document and planned for later milestones:
 - Single sign-on and two-factor authentication
 - File attachments
 - ClickUp import
-- The Employee module
+- Payroll: working out pay, deductions and tax, and payslips. Pay records are for reference only.
+- Leave that carries over or builds up month by month. Each kind of leave has one allowance per calendar year,
+  the same for everyone, and a request counts against the year it starts in.
+- Employee documents (contracts, ID copies), performance reviews, an organisation chart and shift rotas
+- Attendance by location, device or biometric reader. A check-in records only who and when.
 
 ## Run it locally
 
@@ -182,16 +205,19 @@ drizzle/              SQL migrations (generated, committed)
 scripts/              migrate and seed
 src/db/               schema and database client
 src/lib/access.ts     permission rules (pure, unit-tested)
-src/lib/auth.ts       sessions and the requireUser / requireStaff / requireSales / requireAdmin guards
+src/lib/auth.ts       sessions and the requireUser / requireStaff / requireSales / requirePeople / requireAdmin guards
 src/lib/data.ts       read queries for projects, tasks, time and clients; applies the access rules itself
 src/lib/sales-data.ts read queries for Sales; every one refuses without Sales access
 src/lib/sales.ts, money.ts, csv.ts   Sales rules, money and CSV handling (pure, unit-tested)
 src/lib/finance-data.ts  read queries for Finance, quotes, expenses and the client's own invoices
 src/lib/finance.ts    document numbers, line and tax arithmetic, invoice states, ageing (pure, unit-tested)
+src/lib/people-data.ts   read queries for the Employee module; each decides what the viewer may see of a person
+src/lib/people.ts     working days, leave balances, who may decide a request, tenure (pure, unit-tested)
 src/actions/          every write, as Server Actions; each one starts with a guard and ends with an audit entry
 src/actions/enquiry.ts  the one action that needs no sign-in: the public enquiry form
 src/components/       interface pieces; files marked "use client" run in the browser
-src/app/(app)/        the team's app; Sales under (app)/sales, Finance under (app)/finance, quotes, expenses
+src/app/(app)/        the team's app; Sales under (app)/sales, Finance under (app)/finance, quotes, expenses,
+                      and the Employee module under (app)/people, leave and attendance
 src/app/portal/       the client portal
 src/app/enquiry/      the public enquiry form
 src/app/login, setup, account
@@ -203,7 +229,8 @@ Conventions worth keeping as the suite grows:
 - Every action validates its input with Zod, checks the role, writes an audit entry, then calls `refresh()`.
 - Calendar dates are `YYYY-MM-DD` strings and "today" comes from the workspace time zone, never the server's.
 - Money is stored as whole minor units (cents) and only formatted for display, so sums never drift.
-  Quantities are stored in hundredths and tax rates in basis points for the same reason.
+  Quantities are stored in hundredths and tax rates in basis points for the same reason. Leave is stored in
+  half days.
 - A document's totals are computed on the server from its lines and stored with it. The totals shown while
   typing are a preview.
 - The app runs with Next.js Cache Components. Pages read the session behind a `loading.tsx` boundary, layouts
@@ -222,6 +249,10 @@ Conventions worth keeping as the suite grows:
   those addresses answer "not found".
 - Finance data is guarded the same way. Client users can read only invoices issued to their own company.
 - Each person's hourly cost is visible on the Team page to admins only, and is left out of the audit log.
+- Employee records are layered. Everyone on the team sees the directory. A person also sees their own private
+  contact details, leave, checklists and pay. Their manager also sees their leave. People access sees
+  everything, and only People access sees HR notes. Pay amounts are left out of the audit log, and pay and
+  private contact details are left out of the CSV exports.
 - CSV exports neutralise cells that a spreadsheet would run as formulas, so an enquiry cannot plant one.
 - Imports accept CSV files up to 500 KB and 2,000 rows, and report every row they skip.
 - Response headers: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a strict referrer policy.

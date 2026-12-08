@@ -9,6 +9,7 @@ import { canUseFinance, canUseSales, isAdmin } from "@/lib/access";
 import { requireStaff } from "@/lib/auth";
 import { countUnread, getRunningTimer } from "@/lib/data";
 import { countPendingExpenses } from "@/lib/finance-data";
+import { countLeaveToDecide } from "@/lib/people-data";
 import { countNewLeads } from "@/lib/sales-data";
 import { taskHref } from "@/lib/urls";
 import { getWorkspace } from "@/lib/workspace";
@@ -28,10 +29,11 @@ async function Brand() {
 
 async function Navigation() {
   const user = await requireStaff();
-  const [unread, newLeads, pendingExpenses] = await Promise.all([
+  const [unread, newLeads, pendingExpenses, leaveToDecide] = await Promise.all([
     countUnread(user.id),
     countNewLeads(user),
     countPendingExpenses(user),
+    countLeaveToDecide(user),
   ]);
   return (
     <SideNav
@@ -41,6 +43,7 @@ async function Navigation() {
       unread={unread}
       newLeads={newLeads}
       pendingExpenses={pendingExpenses}
+      leaveToDecide={leaveToDecide}
     />
   );
 }
