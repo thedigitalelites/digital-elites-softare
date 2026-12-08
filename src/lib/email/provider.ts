@@ -98,20 +98,39 @@ export type EmailSetup =
   | { ready: false; reason: string };
 
 /**
- * The configured provider. EMAIL_PROVIDER chooses it: "resend" needs
- * RESEND_API_KEY, and "file" writes to MAIL_DIR (default ./.mail). Left
- * unset, Resend is used when a key is present; otherwise email is not set up.
+ * The configured provider. EMAIL_PROVIDER chooses it: "resend" needs an API
+ * key, and "file" writes to MAIL_DIR (default ./.mail). Left unset, Resend is
+ * used when a key is present; otherwise email is not set up.
+ *
+ * The key comes from the Integrations page when one is stored there
+ * (`storedKey`), and from RESEND_API_KEY on the server otherwise.
  */
-export function emailSetup(): EmailSetup {
-  const choice = (process.env.EMAIL_PROVIDER ?? "").toLowerCase() || (process.env.RESEND_API_KEY ? "resend" : "");
+export function emailSetup(storedKey: string | null = null): EmailSetup {
+  const key = storedKey || process.env.RESEND_API_KEY || "";
+  const choice = (process.env.EMAIL_PROVIDER ?? "").toLowerCase() || (key ? "resend" : "");
   if (choice === "resend") {
-    const key = process.env.RESEND_API_KEY;
-    if (!key) return { ready: false, reason: "EMAIL_PROVIDER is resend but RESEND_API_KEY is not set." };
+    if (!key) return { ready: false, reason: "No email provider key is set. Connect Email delivery under Automation, Integrations, or set RESEND_API_KEY on the server." };
     return { ready: true, provider: resendProvider(key) };
   }
   if (choice === "file") return { ready: true, provider: fileProvider(process.env.MAIL_DIR ?? ".mail") };
   if (choice) return { ready: false, reason: `EMAIL_PROVIDER is "${choice}", which is not a provider this build knows.` };
-  return { ready: false, reason: "No email provider is configured. Set RESEND_API_KEY (and EMAIL_PROVIDER=resend) on the server." };
+  return { ready: false, reason: "No email provider is configured. Connect Email delivery under Automation, Integrations, or set RESEND_API_KEY on the server." };
+}
+
+/** Asks Resend whether a key works, without sending anything. */
+export async function checkResendKey(apiKey: string, fetcher: typeof fetch = fetch): Promise<{ ok: true } | { ok: false; error: string }> {
+  let response: Response;
+  try {
+    response = await fetcher(`${RESEND_API}/domains`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15_000) });
+  } catch (err) {
+    return { ok: false, error: `Could not reach the email provider: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  if (response.ok) return { ok: true };
+  // A key limited to sending cannot list domains, but the provider says so in a way that proves the key is real.
+  const body = (await response.json().catch(() => ({}))) as { name?: string; message?: string };
+  if (response.status === 401 && body.name === "restricted_api_key") return { ok: true };
+  if (response.status === 401 || response.status === 403) return { ok: false, error: "The email provider refused the key. Check that it was copied whole and has not been deleted." };
+  return { ok: false, error: `The email provider answered ${response.status}: ${body.message ?? "no reason given"}` };
 }
 
 /** Where links in emails point. APP_URL on the server; the worker has no request to read it from. */

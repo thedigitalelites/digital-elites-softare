@@ -2,15 +2,7 @@
  * Sales rules and labels that do not touch the database. Shared by server
  * code, client components and unit tests.
  */
-import type {
-  ActivityType,
-  CustomFieldEntity,
-  CustomFieldType,
-  CustomValues,
-  DealStatus,
-  LeadStatus,
-} from "@/db/schema";
-import { isIsoDate } from "./format";
+import type { ActivityType, DealStatus, LeadStatus } from "@/db/schema";
 import { weighted } from "./money";
 
 export const ACTIVITY_TYPES: ActivityType[] = ["note", "call", "email", "meeting", "todo"];
@@ -31,20 +23,6 @@ export const LEAD_STATUS_LABEL: Record<LeadStatus, string> = {
 };
 
 export const DEAL_STATUS_LABEL: Record<DealStatus, string> = { open: "Open", won: "Won", lost: "Lost" };
-
-export const CUSTOM_FIELD_ENTITIES: CustomFieldEntity[] = ["deal", "contact", "lead"];
-export const CUSTOM_FIELD_ENTITY_LABEL: Record<CustomFieldEntity, string> = {
-  deal: "Deals",
-  contact: "Contacts",
-  lead: "Leads",
-};
-export const CUSTOM_FIELD_TYPE_LABEL: Record<CustomFieldType, string> = {
-  text: "Text",
-  number: "Number",
-  date: "Date",
-  select: "Choice list",
-  checkbox: "Checkbox",
-};
 
 /** Suggestions offered in the source field. People can type anything else. */
 export const LEAD_SOURCES = ["Website form", "Referral", "Upwork", "Social media", "Cold outreach", "Event"];
@@ -98,52 +76,13 @@ export function bucketForecast(
 
 // Custom fields ----------------------------------------------------------------
 
-export type CustomFieldDef = {
-  id: string;
-  label: string;
-  type: CustomFieldType;
-  options: string[];
-};
-
-export const customFieldName = (id: string) => `cf_${id}`;
-
-/**
- * Validates the custom field inputs of a submitted form. `get` returns the
- * raw value posted for a field name. Empty values are left out of the result.
- */
-export function readCustomValues(
-  defs: CustomFieldDef[],
-  get: (name: string) => string | undefined,
-): { values: CustomValues } | { error: string } {
-  const values: CustomValues = {};
-  for (const def of defs) {
-    const raw = (get(customFieldName(def.id)) ?? "").trim();
-    if (def.type === "checkbox") {
-      if (raw === "on" || raw === "true") values[def.id] = true;
-      continue;
-    }
-    if (raw === "") continue;
-    if (def.type === "text" && raw.length > 500) return { error: `${def.label} must be 500 characters or fewer.` };
-    if (def.type === "number" && !/^-?\d+(\.\d+)?$/.test(raw)) return { error: `${def.label} must be a number.` };
-    if (def.type === "date" && !isIsoDate(raw)) return { error: `${def.label} must be a valid date.` };
-    if (def.type === "select" && !def.options.includes(raw)) return { error: `Choose one of the options for ${def.label}.` };
-    values[def.id] = raw;
-  }
-  return { values };
-}
-
-/** A stored custom value as display text. */
-export function customValueText(def: CustomFieldDef, value: string | boolean | undefined): string {
-  if (def.type === "checkbox") return value === true ? "Yes" : "No";
-  return typeof value === "string" ? value : "";
-}
-
-/** "Brand refresh, Website, SEO" typed by an admin becomes the list of choices. */
-export function parseOptions(input: string): string[] {
-  const seen = new Set<string>();
-  for (const part of input.split(/[\n,]/)) {
-    const option = part.trim().slice(0, 80);
-    if (option) seen.add(option);
-  }
-  return [...seen].slice(0, 50);
-}
+export {
+  CUSTOM_FIELD_ENTITY_LABEL,
+  CUSTOM_FIELD_TYPE_LABEL,
+  SALES_FIELD_ENTITIES as CUSTOM_FIELD_ENTITIES,
+  customFieldName,
+  customValueText,
+  parseOptions,
+  readCustomValues,
+  type CustomFieldDef,
+} from "./custom-fields";

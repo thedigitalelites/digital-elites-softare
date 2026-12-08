@@ -10,6 +10,7 @@ import {
   updateProjectAction,
   updateStatusAction,
 } from "@/actions/projects";
+import { addTasksFromTemplateAction } from "@/actions/templates";
 import type { ProjectStatus, StatusCategory } from "@/db/schema";
 import { ActionForm } from "./forms";
 import { PROJECT_STATUS_LABEL } from "./ui";
@@ -31,7 +32,7 @@ function suggestKey(name: string): string {
     .join("");
 }
 
-export function ProjectCreateForm({ clients, defaultClientId }: { clients: ClientOption[]; defaultClientId?: string }) {
+export function ProjectCreateForm({ clients, defaultClientId, templates = [] }: { clients: ClientOption[]; defaultClientId?: string; templates?: { id: string; name: string }[] }) {
   const [key, setKey] = useState("");
   const [keyEdited, setKeyEdited] = useState(false);
 
@@ -108,6 +109,47 @@ export function ProjectCreateForm({ clients, defaultClientId }: { clients: Clien
         </label>
         <textarea id="project-description" name="description" className="textarea" maxLength={5000} />
       </div>
+      {templates.length > 0 ? (
+        <div className="max-w-sm">
+          <label className="label" htmlFor="project-template">
+            Start from a template
+          </label>
+          <select id="project-template" name="templateId" className="select" defaultValue="" aria-describedby="project-template-hint">
+            <option value="">No template: an empty project</option>
+            {templates.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <p id="project-template-hint" className="hint">
+            Adds the template&apos;s lists and tasks, with due dates counted from today.
+          </p>
+        </div>
+      ) : null}
+    </ActionForm>
+  );
+}
+
+/** Adds the tasks of a task list template to this project. */
+export function TasksFromTemplateForm({ projectId, templates }: { projectId: string; templates: { id: string; name: string; count: number }[] }) {
+  return (
+    <ActionForm action={addTasksFromTemplateAction.bind(null, projectId)} submitLabel="Add these tasks" pendingLabel="Adding…" className="flex flex-wrap items-end gap-3" submitClassName="btn btn-secondary">
+      <div className="min-w-[14rem] flex-1">
+        <label className="label" htmlFor="tft-template">
+          Task list template
+        </label>
+        <select id="tft-template" name="templateId" className="select" defaultValue="">
+          <option value="" disabled>
+            Choose a template…
+          </option>
+          {templates.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name} ({t.count} {t.count === 1 ? "task" : "tasks"})
+            </option>
+          ))}
+        </select>
+      </div>
     </ActionForm>
   );
 }
@@ -115,6 +157,7 @@ export function ProjectCreateForm({ clients, defaultClientId }: { clients: Clien
 export function ProjectSettingsForm({
   project,
   clients,
+  staff,
 }: {
   project: {
     id: string;
@@ -126,8 +169,10 @@ export function ProjectSettingsForm({
     dueDate: string | null;
     budgetMinutes: number | null;
     clientVisible: boolean;
+    leadId: string | null;
   };
   clients: ClientOption[];
+  staff: { id: string; name: string }[];
 }) {
   return (
     <ActionForm action={updateProjectAction} submitLabel="Save project" className="space-y-4">
@@ -163,6 +208,22 @@ export function ProjectSettingsForm({
               </option>
             ))}
           </select>
+        </div>
+        <div>
+          <label className="label" htmlFor="ps-lead">
+            Project lead
+          </label>
+          <select id="ps-lead" name="leadId" defaultValue={project.leadId ?? ""} className="select" aria-describedby="ps-lead-hint">
+            <option value="">Nobody yet</option>
+            {staff.map((person) => (
+              <option key={person.id} value={person.id}>
+                {person.name}
+              </option>
+            ))}
+          </select>
+          <p id="ps-lead-hint" className="hint">
+            Automations can notify or assign the project lead.
+          </p>
         </div>
         <div>
           <label className="label" htmlFor="ps-start">

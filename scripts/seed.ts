@@ -48,6 +48,7 @@ import {
   users,
   workspace,
   type Priority,
+  templates,
 } from "../src/db/schema";
 import { addDays, isValidTimeZone, startOfWeek, todayInZone } from "../src/lib/format";
 import { hashPassword, passwordProblem } from "../src/lib/password";
@@ -177,7 +178,20 @@ async function seedSales(tx: Tx, ctx: { team: { id: string }[]; clientIds: strin
     )
     .returning({ id: deals.id });
   await tx.update(workspace).set({ dealSeq: dealSeeds.length }).where(eq(workspace.id, 1));
-  if (website) await tx.update(projects).set({ contractValue: 1_200_000 }).where(eq(projects.id, website.id));
+  // Priya leads the website project, so "notify the project lead" has someone to tell.
+  if (website) await tx.update(projects).set({ contractValue: 1_200_000, leadId: priya.id }).where(eq(projects.id, website.id));
+
+  await tx.insert(templates).values([
+    {
+      kind: "email",
+      name: "Welcome to a new client",
+      description: "Sent when work starts, with who to contact.",
+      subject: "Welcome to {{workspace.name}}, {{client.contact_name}}",
+      body: "Hello {{client.contact_name}},\n\nThank you for choosing {{workspace.name}}. We are setting up {{project.name}} this week.\n\nYour project lead is {{project.lead}}. Reply to this email with any questions.\n\n{{workspace.name}}",
+      createdBy: priya.id,
+    },
+    { kind: "message", name: "Task is overdue", description: "For overdue reminders.", body: "{{task.ref}} {{task.title}} is overdue. It was due {{task.due_date}}.", createdBy: priya.id },
+  ]);
 
   const logged = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY);
   await tx.insert(activities).values([

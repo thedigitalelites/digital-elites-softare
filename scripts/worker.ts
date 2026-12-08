@@ -1,11 +1,13 @@
 /**
  * The background worker. One long-running process beside the app that sends
- * queued email, delivers notification emails and pushes, sends daily digests
- * and reminders, tidies up, and takes the nightly backup.
+ * queued email, delivers notification emails and pushes, runs automations,
+ * delivers webhooks, sends daily digests and reminders, tidies up, and takes
+ * the nightly backup.
  *
  *   npm run worker                 run until stopped
  *   npm run worker -- --once all   run every job once and exit (also: emails,
- *                                  notifications, digests, reminders, cleanup, backup)
+ *                                  notifications, automations, webhooks, digests,
+ *                                  reminders, cleanup, backup)
  */
 import { sql } from "drizzle-orm";
 import { db, pool } from "../src/db/client";
@@ -14,7 +16,9 @@ import { runBackup, runNightlyBackup } from "../src/jobs/backup";
 import { runDailyCleanup } from "../src/jobs/cleanup";
 import { deliverInstantEmails, deliverPushes, sendDigests } from "../src/jobs/notifications";
 import { runDailyReminders } from "../src/jobs/reminders";
+import { automationPass } from "../src/lib/automation/engine";
 import { deliverDueEmails } from "../src/lib/email/outbox";
+import { deliverDueWebhooks } from "../src/lib/webhooks/deliver";
 
 const POLL_MS = Math.max(500, Number(process.env.WORKER_POLL_MS ?? 5000));
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
@@ -22,7 +26,7 @@ const log = (message: string) => console.log(`${new Date().toISOString()} ${mess
 async function attempt(name: string, work: () => Promise<unknown>, quiet = true): Promise<void> {
   try {
     const result = await work();
-    const worth = typeof result === "number" ? result > 0 : typeof result === "object" && result !== null && ("ran" in result ? (result as { ran: boolean }).ran : Object.values(result).some((v) => typeof v === "number" && v > 0));
+    const worth = typeof result === "number" ? result > 0 : typeof result === "object" && result !== null && "did" in result ? (result as { did: string }).did !== "" : typeof result === "object" && result !== null && ("ran" in result ? (result as { ran: boolean }).ran : Object.values(result).some((v) => typeof v === "number" && v > 0));
     if (!quiet || worth) log(`${name}: ${JSON.stringify(result)}`);
   } catch (err) {
     console.error(`${new Date().toISOString()} ${name} failed: ${err instanceof Error ? (err.stack ?? err.message) : err}`);
@@ -32,6 +36,8 @@ async function attempt(name: string, work: () => Promise<unknown>, quiet = true)
 const jobs: Record<string, () => Promise<unknown>> = {
   notifications: async () => ({ emails: await deliverInstantEmails(), pushes: await deliverPushes() }),
   emails: () => deliverDueEmails(),
+  automations: async () => ({ did: await automationPass() }),
+  webhooks: () => deliverDueWebhooks(),
   digests: () => sendDigests(),
   reminders: () => runDailyReminders(new Date(), { force: true }),
   cleanup: () => runDailyCleanup(),
@@ -39,7 +45,7 @@ const jobs: Record<string, () => Promise<unknown>> = {
 };
 
 async function once(which: string): Promise<void> {
-  const names = which === "all" ? ["notifications", "digests", "reminders", "emails", "cleanup"] : [which];
+  const names = which === "all" ? ["automations", "webhooks", "notifications", "digests", "reminders", "emails", "cleanup"] : [which];
   for (const name of names) {
     const job = jobs[name];
     if (!job) throw new Error(`Unknown job "${name}". Use one of: ${Object.keys(jobs).join(", ")}, all.`);
@@ -58,13 +64,16 @@ async function forever(): Promise<void> {
   log(`worker started, checking every ${POLL_MS} ms`);
   let pass = 0;
   while (!stopping) {
-    // Every pass: what people are waiting for.
+    const minute = pass % Math.max(1, Math.round(60_000 / POLL_MS)) === 0;
+    // Every pass: what people are waiting for. Automations go first, because they raise notifications and emails.
+    await attempt("automations", async () => ({ did: await automationPass({ timed: minute }) }));
+    await attempt("webhooks", jobs.webhooks);
     await attempt("notifications", jobs.notifications);
     await attempt("emails", jobs.emails);
     // Cheap when there is nothing to do; checked every pass so "Back up now" starts within seconds.
     await attempt("backup", () => runNightlyBackup());
     // About once a minute: digests and the worker's sign of life, shown under Admin, Files and backups.
-    if (pass % Math.max(1, Math.round(60_000 / POLL_MS)) === 0) {
+    if (minute) {
       await attempt("digests", jobs.digests);
       await attempt("heartbeat", async () => {
         await db.insert(jobRuns).values({ job: "worker-heartbeat", period: "latest" }).onConflictDoUpdate({ target: [jobRuns.job, jobRuns.period], set: { ranAt: sql`now()` } });

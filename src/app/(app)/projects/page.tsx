@@ -4,6 +4,7 @@ import { ProjectCreateForm } from "@/components/project-forms";
 import { DueDate, EmptyState, PageHeader, Progress, ProjectStatusPill } from "@/components/ui";
 import { requireCan } from "@/lib/auth";
 import { listClients, listProjects } from "@/lib/data";
+import { templateOptions } from "@/lib/template-data";
 import { one, type SearchParams } from "@/lib/urls";
 import { getToday } from "@/lib/workspace";
 import { can } from "@/lib/access";
@@ -14,10 +15,11 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
   const user = await requireCan("projects");
   const sp = await searchParams;
   const showArchived = one(sp.archived) === "1";
-  const [projects, clients, { today }] = await Promise.all([
+  const [projects, clients, { today }, projectTemplates] = await Promise.all([
     listProjects(user, { includeArchived: showArchived }),
     listClients(),
     getToday(),
+    templateOptions("project"),
   ]);
 
   return (
@@ -32,7 +34,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
         <details className="mb-6 rounded-xl border border-line-strong" open={projects.length === 0}>
           <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Create a project</summary>
           <div className="max-w-2xl border-t border-line px-4 py-4">
-            <ProjectCreateForm clients={clients.map((c) => ({ id: c.id, name: c.name }))} />
+            <ProjectCreateForm clients={clients.map((c) => ({ id: c.id, name: c.name }))} templates={projectTemplates} />
           </div>
         </details>
       ) : null}

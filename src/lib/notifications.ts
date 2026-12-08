@@ -8,6 +8,7 @@ export const MODULES = {
   sales: "Sales",
   finance: "Finance",
   people: "People",
+  automation: "Automations",
 } as const;
 export type ModuleKey = keyof typeof MODULES;
 export const MODULE_KEYS = Object.keys(MODULES) as ModuleKey[];
@@ -41,6 +42,8 @@ export const EVENTS = {
   lead_assigned: { label: "Lead assigned", hint: "A new enquiry arrives or a lead is given to you.", live: true, email: "instant", push: true },
   meeting_booked: { label: "Meeting booked", hint: "Someone books a meeting with you.", live: false, email: "instant", push: true },
   deal_won: { label: "Deal won", hint: "A deal you own is marked won.", live: true, email: "off", push: false },
+  automation: { label: "Message from an automation", hint: "An automation an admin set up notifies you.", live: true, email: "instant", push: true },
+  automation_failed: { label: "Automation failed", hint: "An automation could not finish. Sent to people who manage settings.", live: true, email: "instant", push: false },
 } as const satisfies Record<string, EventInfo>;
 
 export type EventKey = keyof typeof EVENTS;

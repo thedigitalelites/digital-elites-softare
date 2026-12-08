@@ -7,7 +7,8 @@
 import { and, asc, eq, inArray, lt, lte, sql } from "drizzle-orm";
 import { db, type Tx } from "@/db/client";
 import { emailMessages, emailSuppressions, workspace } from "@/db/schema";
-import { configuredAppUrl, emailSetup, EmailSendError, type EmailStream } from "./provider";
+import { connectionCredentials, markConnection } from "../integration-store";
+import { configuredAppUrl, emailSetup, EmailSendError, type EmailSetup, type EmailStream } from "./provider";
 import { formatSender, retryDelayMinutes } from "./policy";
 import type { EmailBrand, RenderedEmail } from "./templates";
 
@@ -62,6 +63,11 @@ export async function emailBrand(origin?: string | null, tx?: Tx): Promise<Email
 
 export { formatSender, retryDelayMinutes } from "./policy";
 
+/** The provider to send with: the key connected on the Integrations page if there is one, else the server's settings. */
+export async function resolveEmailSetup(): Promise<EmailSetup> {
+  return emailSetup(await connectionCredentials("resend"));
+}
+
 export type SendSettings = { fromName: string; transactional: string; marketing: string; replyTo: string };
 
 export async function sendSettings(): Promise<SendSettings> {
@@ -81,7 +87,7 @@ export async function sendSettings(): Promise<SendSettings> {
  */
 export async function deliverDueEmails(limit = 20): Promise<{ sent: number; failed: number; retried: number; suppressed: number; waiting: boolean }> {
   const result = { sent: 0, failed: 0, retried: 0, suppressed: 0, waiting: false };
-  const setup = emailSetup();
+  const setup = await resolveEmailSetup();
   const settings = await sendSettings();
 
   // Claim a batch: push the next attempt a few minutes out so another worker skips these rows.
@@ -107,6 +113,8 @@ export async function deliverDueEmails(limit = 20): Promise<{ sent: number; fail
     (await db.select({ address: emailSuppressions.address }).from(emailSuppressions).where(inArray(emailSuppressions.address, claimed.map((r) => r.toAddress)))).map((r) => r.address),
   );
 
+  let providerWorked = false;
+  let providerError = "";
   for (const row of claimed) {
     if (suppressed.has(row.toAddress)) {
       await db.update(emailMessages).set({ status: "suppressed", html: null, text: null, lastError: "This address is on the do-not-email list." }).where(eq(emailMessages.id, row.id));
@@ -133,8 +141,11 @@ export async function deliverDueEmails(limit = 20): Promise<{ sent: number; fail
         .set({ status: "sent", providerId: sent.providerId, sentAt: new Date(), attempts: row.attempts + 1, lastError: null, html: null, text: null })
         .where(eq(emailMessages.id, row.id));
       result.sent += 1;
+      providerWorked = true;
     } catch (err) {
       const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+      // A refusal of one message (a bad address) says nothing about the connection; an unreachable or refusing provider does.
+      if (setup.ready && setup.provider.name === "resend" && !(err instanceof EmailSendError && err.permanent)) providerError = message;
       const attempts = row.attempts + 1;
       const wait = err instanceof EmailSendError && err.permanent ? null : retryDelayMinutes(attempts);
       if (wait === null) {
@@ -149,6 +160,11 @@ export async function deliverDueEmails(limit = 20): Promise<{ sent: number; fail
         if (!setup.ready || !from) result.waiting = true;
       }
     }
+  }
+  // Shown on the Integrations page as the connection's status, last use and error log.
+  if (setup.ready && setup.provider.name === "resend") {
+    if (providerError) await markConnection("resend", { ok: false, error: providerError });
+    else if (providerWorked) await markConnection("resend", { ok: true });
   }
   return result;
 }
@@ -175,7 +191,7 @@ export async function suppressAddress(address: string, reason: "bounce" | "compl
 
 /** Whether an email queued now can actually be sent: a provider is configured and a sender address is set. */
 export async function emailReady(): Promise<{ ready: true } | { ready: false; reason: string }> {
-  const setup = emailSetup();
+  const setup = await resolveEmailSetup();
   if (!setup.ready) return { ready: false, reason: setup.reason };
   const settings = await sendSettings();
   if (!settings.transactional) return { ready: false, reason: "No sender address is set. Add one under Admin, Email." };

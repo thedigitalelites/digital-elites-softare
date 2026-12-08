@@ -28,6 +28,7 @@ import {
 import { isUuid } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
 import { Attachments } from "@/components/attachments";
+import { CustomFieldsCard } from "@/components/custom-fields-card";
 import { EmailHistory } from "@/components/email-history";
 
 export const metadata: Metadata = { title: "Employee record" };
@@ -163,6 +164,12 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
           <Attachments user={user} entity="employee" entityId={person.id} />
           <EmailHistory userIds={[person.id]} title={`Email the suite sent to ${person.name}`} />
         </section>
+      ) : null}
+
+      {relationship.hr ? (
+        <div className="mb-10 max-w-3xl empty:hidden">
+          <CustomFieldsCard user={user} entity="employee" recordId={person.id} title="More about this person" />
+        </div>
       ) : null}
 
       {balances ? (

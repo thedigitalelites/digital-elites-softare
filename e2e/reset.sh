@@ -30,6 +30,11 @@ export BACKUP_DRIVER=local BACKUP_DIR="$OUT/backups"
 # Always past the backup and reminder hours, so the nightly jobs run as soon as the worker starts.
 export BACKUP_HOUR=0 REMINDER_HOUR=0
 export WORKER_POLL_MS=1000
+# Milestone 6: the walkthrough's webhook receiver and its stand-in for the email
+# provider both run on this machine, and a low API rate limit makes the limit testable.
+export WEBHOOK_ALLOW_PRIVATE_HOSTS=true
+export RESEND_API_URL="http://127.0.0.1:${E2E_STANDIN_PORT:-4311}"
+export API_RATE_LIMIT_PER_MINUTE=100
 # The signing secret the walkthrough uses for the email provider's webhook.
 export RESEND_WEBHOOK_SECRET="whsec_d2Fsa3Rocm91Z2gtd2ViaG9vay1zZWNyZXQtMDEyMzQ1Njc4OQ=="
 

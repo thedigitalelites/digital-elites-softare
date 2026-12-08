@@ -7,6 +7,7 @@ import { getRunningTimer, getTaskDetail, listStaff, type ListRow, type StatusRow
 import { formatDate, formatMinutes, relativeTime } from "@/lib/format";
 import { projectHref, type ProjectQuery } from "@/lib/urls";
 import { Attachments } from "./attachments";
+import { CustomFieldsCard } from "./custom-fields-card";
 import { ConfirmButton } from "./forms";
 import {
   AssigneePicker,
@@ -196,6 +197,8 @@ async function PanelBody({
             </div>
           </section>
         )}
+
+        <CustomFieldsCard user={user} entity="task" recordId={task.id} />
 
         <section aria-labelledby="files-title">
           <h3 id="files-title" className="section-title mb-2">

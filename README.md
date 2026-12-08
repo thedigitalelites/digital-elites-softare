@@ -3,8 +3,9 @@
 An own-branded workspace for running an agency: sales, projects, time, finance and the team's own records,
 all on one foundation. Built with Next.js 16, TypeScript and PostgreSQL.
 
-Five milestones are in: the shared foundation with the Projects module, then Sales, Finance and Employee, and
-the go-live foundation (invitations, two-factor sign-in, roles, notifications, email, files, backups and hosting).
+Six milestones are in: the shared foundation with the Projects module, then Sales, Finance and Employee, the
+go-live foundation (invitations, two-factor sign-in, roles, notifications, email, files, backups and hosting),
+and Automations and API (a rule builder, a REST API, webhooks, the integrations page, templates and custom fields).
 
 ## What works now
 
@@ -84,7 +85,65 @@ the go-live foundation (invitations, two-factor sign-in, roles, notifications, e
   and a time budget
 - Reports: pipeline by stage, forecast by month, win rate, results by owner, lead sources, reasons deals were lost
 - CSV import for leads and contacts; CSV export for deals, leads and contacts
-- Custom fields on deals, contacts and leads
+- Custom fields on deals, contacts and leads (see "Templates and custom fields" below)
+
+**Automations**
+
+- A rule builder with no code: "when this happens, if these conditions hold, do these steps". It lives in
+  Admin > Automations.
+- Triggers: a record is created or updated, a field changes, a status changes, a date arrives (for example
+  "1 day after the due date"), the enquiry form is submitted, a payment is received, an incoming webhook
+  arrives, or a schedule (daily, weekly, monthly, or a cron line)
+- Conditions on any field of the record, joined with "all of" or "any of"
+- Steps, up to 20 in a row: notify someone in the app, send an email, create a task or a list of tasks from a
+  template, create a lead, a deal or a draft invoice, update a field, assign, wait, call a webhook, start
+  another automation
+- Merge fields such as `{{task.title}}`, `{{client.name}}` and `{{today+7}}` in any text. The builder lists
+  the ones that fit the trigger and refuses a field it does not know.
+- A run log per automation: every run with its steps, what each did, and why one failed. A step that fails for
+  a passing reason (a timeout, a busy server) is retried after 1, 5, 15 and 60 minutes; a failed run can be
+  retried by hand and carries on from the step that failed.
+- When a run fails, the people who manage settings are told in their inbox
+- Loop protection: an automation never triggers itself, and a chain of automations stops after five links
+  with a clear message in the run log
+- Six ready-made automations arrive switched off: overdue task reminder, task ready for review, new lead
+  alert, client onboarding, overdue invoice reminder, payment thank-you email
+- Automations run as the workspace, not as a person. The audit log shows which automation made each change.
+
+**API and webhooks**
+
+- A REST API under `/api/v1`, documented inside the app at Admin > API and webhooks > API reference
+- Personal tokens (Account > API tokens) act as the person who made them. Service tokens (made by an admin)
+  carry a role of their own. Each token is limited to the scopes ticked when it was made, is shown once, and
+  can be revoked at any time.
+- Reads for projects, tasks, clients, contacts, leads, deals, invoices, people and the event feed; writes for
+  tasks (create, update) and leads (create). Amounts are left out of every answer unless the token's role
+  may see money.
+- 120 requests a minute per token, with the usual `429` and `Retry-After` when it is passed
+- Outgoing webhooks: choose the events, give an address, and every event is posted there signed with
+  HMAC-SHA256 (`X-TDE-Signature: t=<time>,v1=<signature>`). Failed deliveries are retried after 1, 5, 30, 120
+  and 360 minutes, and each delivery is logged with the answer that came back. Amounts are left out unless
+  the endpoint is set to include them.
+- Incoming webhooks: an address of its own for each source (a website form, n8n, Zapier, Make), with an
+  optional shared secret. What arrives is logged and can start an automation, for example "create a lead".
+
+**Integrations**
+
+- Admin > Integrations lists every service in the specification with its state, when it was last checked and
+  a log of what happened
+- Resend connects there with an API key, which is stored encrypted and checked against Resend before it is
+  saved. The services that need a sign-in with the provider (Google, Slack, Stripe and the rest) are listed
+  with the milestone that brings them.
+
+**Templates and custom fields**
+
+- Templates for projects, task lists, checklists, emails, messages, documents and forms, with merge fields and
+  a preview filled with sample data
+- A project can start from a project template; a task list template adds its tasks to any project, with due
+  dates counted from the day it is used; email and message templates can be picked in automation steps
+- Custom fields on clients, projects, tasks, deals, contacts, leads and employee records: text, number, money,
+  date, single choice, multiple choice, person, tick box, link and file. A money field is hidden from roles
+  that may not see money in that area, on the server as well as on screen.
 
 **Finance**
 
@@ -155,6 +214,11 @@ Admin > Roles lists them. The built-in roles follow the table in section 11 of t
   expenses, finance reports and pay are money by nature, so viewing them means seeing amounts.
 - Only admin roles can change settings, only the owner can create or hand out admin roles, and nobody can
   change the role they hold themselves.
+- Automations, webhooks, service tokens, integrations, templates and custom fields belong to settings, so
+  only roles that can edit settings build them. A lead of a module (a role with full access to projects,
+  to deals or to invoices) sees the automations that touch that module and can switch them on and off.
+- Every team member can make personal API tokens. A token never does more than its owner's role allows, and
+  a service token can only be given a role the admin making it could give to a person.
 - Not built yet: limiting a role to "assigned to me", "my team" or "one project". Until it is, a role that
   can see an area sees all of it, and the Delivery member role is given no contacts rather than everyone's.
 
@@ -164,8 +228,14 @@ These are in the specification and planned for later milestones:
 
 - Record-level scope (assigned, team, one project), private projects, a session list with "sign out
   everywhere" on demand, Google sign-in
-- Rule builder (automations), a REST API and webhooks, the integrations page
-- Task checklists, mentions, dependencies, recurring tasks, templates, QA approval, Gantt and workload views,
+- Automation triggers and steps that wait for their modules: "message received", tags, SMS and WhatsApp,
+  "post to a channel" and an AI step. Until Messaging exists, automation failures go to the inbox of the
+  people who manage settings instead of an errors channel.
+- Signing in to other services from the Integrations page (Google, Slack, Stripe and the rest). Only the
+  Resend key connects today; file storage is still set with environment variables.
+- API writes beyond tasks and leads
+- Checklist, document and form templates can be written and previewed but are not used anywhere yet
+- Task checklists, mentions, dependencies, recurring tasks, QA approval, Gantt and workload views,
   ClickUp import
 - The Client Hub (requests, approvals, client conversations) and Messaging. Notification events for these
   exist in the catalog and are hidden until their module is built.
@@ -210,6 +280,17 @@ npm run db:seed
 ```
 
 It prints the demo sign-ins. The seed refuses to run if any user already exists.
+
+### Upgrading from milestone 5
+
+`npm run db:migrate` adds the tables for automations, the API, webhooks, integrations and templates, and
+installs the six ready-made automations switched off. Nothing that already exists changes. Afterwards:
+
+- Restart the worker. It now also runs automations and delivers webhooks; without it nothing triggers.
+- Projects have a new "Project lead" field, empty on existing projects. Automations that notify "the project
+  lead" skip a project without one, so set it in each project's settings.
+- If `RESEND_API_KEY` is in the environment, email keeps working as before. A key connected on the
+  Integrations page takes over from it.
 
 ### Upgrading from milestone 4
 
@@ -295,6 +376,11 @@ docker compose up -d
 | `BACKUP_DRIVER`, `BACKUP_S3_*`, `BACKUP_HOUR` | Where backups go, and when (02:00 workspace time by default) |
 | `STAGING_DATABASE_URL` | Where `backup:restore` restores to |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Browser push. Make a key pair with `npm run push:keys`. Without them push is simply not offered. |
+| `API_RATE_LIMIT_PER_MINUTE` | Requests one API token may make in a minute (120 by default) |
+| `WEBHOOK_ALLOW_PRIVATE_HOSTS` | Leave unset in production. `true` lets webhooks reach private addresses such as `localhost`, for development. |
+
+`APP_SECRET` now also encrypts webhook secrets and the keys saved on the Integrations page, so the note about
+keeping it safe covers those too.
 
 ## Production notes
 
@@ -345,7 +431,7 @@ its address is `https://`.
 | --- | --- |
 | `npm run dev` | Development server |
 | `npm run build` / `npm start` | Production build and server |
-| `npm run worker` | The background worker. `npm run worker -- --once all` runs every job once and exits. |
+| `npm run worker` | The background worker. `npm run worker -- --once all` runs every job once and exits; `--once automations` or `--once webhooks` runs just that one. |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | Generates route types, then runs the TypeScript compiler |
 | `npm test` | Unit tests (Vitest) |
@@ -361,14 +447,19 @@ its address is `https://`.
 ## Walkthroughs
 
 `e2e/` holds scripted browser walkthroughs, one per milestone, that click through the app the way a person
-would and check what comes back. `06-go-live.mjs` covers each "done when" line of milestone 5.
+would and check what comes back. `06-go-live.mjs` covers each "done when" line of milestone 5 and
+`07-automations-api.mjs` each one of milestone 6.
 
 ```bash
 npx playwright install chromium                                   # once
 export E2E_DATABASE_URL=postgres://postgres:postgres@localhost:5432/tde_e2e
-e2e/run.sh                                                        # build, then all six
-e2e/run.sh 06                                                     # only milestone 5
+e2e/run.sh                                                        # build, then all seven
+e2e/run.sh 07                                                     # only milestone 6
 ```
+
+The milestone 6 walkthrough starts two small servers of its own on ports 4310 and 4311. The first stands in
+for n8n: it receives the outgoing webhooks and checks their signatures. The second stands in for Resend's
+API, so the Integrations page can be tried without a real key.
 
 Each run drops and recreates the database named in `E2E_DATABASE_URL` and a second one with `_staging` added,
 and refuses any name that does not end in `_e2e`. It starts the app and the worker on port 3100 with the file
@@ -394,9 +485,17 @@ src/lib/notifications.ts, notify.ts   the event catalog, quiet hours and digest 
 src/lib/email/        templates, the provider adapter, the outbox, the webhook reader, the domain check
 src/lib/files.ts, storage/   file names and types; the S3 and local stores with signed links
 src/lib/backup-plan.ts  which backups to keep, and the manifest check
+src/lib/audit-log.ts  writes the audit entry and, for the actions on its list, the event automations listen to
+src/lib/ops/          the writes that people, automations and the API all share (tasks, leads, deals, fields)
+src/lib/automation/   the catalog of events and fields, conditions, merge fields, schedules, and the engine
+src/lib/api/          tokens and scopes, the request wrapper, and what each record looks like in an answer
+src/lib/webhooks/     signing, the private-address check, delivery with retries, incoming sources
+src/lib/custom-fields.ts, templates.ts, integrations.ts   field types, template kinds, the list of services
 src/jobs/             what the worker runs: notification emails, digests, reminders, clean-up, backup
 src/actions/          every write, as Server Actions; each one starts with a guard and ends with an audit entry
 src/app/api/          file upload and download, the email webhook, the health check
+src/app/api/v1/       the REST API
+src/app/api/hooks/    incoming webhooks
 src/components/       interface pieces; files marked "use client" run in the browser
 src/app/(app)/        the team's app
 src/app/portal/       the client portal
@@ -413,6 +512,10 @@ Conventions worth keeping as the suite grows:
   missing amount.
 - An email or notification is written to its table in the same transaction as the change that causes it; the
   worker sends it. Nothing is sent from a request.
+- An automation or an API call changes a record through the same function in `src/lib/ops/` that the page
+  uses, so the same rules and the same audit entry apply whoever asked.
+- Events come from the audit log through an explicit list (`FROM_AUDIT` in `automation/catalog.ts`). An action
+  that is not on the list never becomes an event: pay, employee records, sessions, roles and settings are not.
 - Calendar dates are `YYYY-MM-DD` strings and "today" comes from the workspace time zone, never the server's.
 - Money is stored as whole minor units (cents) and only formatted for display, so sums never drift.
 - The app runs with Next.js Cache Components. Pages read the session behind a `loading.tsx` boundary, layouts
@@ -440,6 +543,16 @@ Conventions worth keeping as the suite grows:
   are ever shown in the browser, everything else is downloaded; names are cleaned; links are signed, expire
   after five minutes and are refused if altered.
 - The email webhook accepts only requests signed with the provider's secret and less than five minutes old.
+- API tokens are random, shown once and stored as a SHA-256 hash. A token can do what its role allows and its
+  scopes name, whichever is less; an owner's token gets no shortcut past that check. Money keys are absent
+  from an answer, not empty, for a token that may not see them.
+- Outgoing webhooks are signed over the time and the body, so the receiver can refuse an altered or replayed
+  request. Their secrets are stored encrypted and shown once. The address is resolved before each request and
+  refused if it points at a private or local address.
+- Incoming webhook addresses hold a random token stored as a hash; a shared secret can be required on top.
+  Bodies over 256 KB and more than 60 requests a minute per source are refused.
+- Pay, employee records, sign-ins, roles and settings never become events, so they cannot reach an
+  automation, a webhook or the event feed.
 - Uploads and Server Actions reject requests from other origins.
 - CSV exports neutralise cells that a spreadsheet would run as formulas.
 - Response headers: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a strict referrer policy,

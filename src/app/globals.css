@@ -302,6 +302,58 @@
     background: var(--canvas);
   }
 
+  /* An on/off switch: a button with role="switch". Same look as the Switch component; the words beside it say the state. */
+  .switch {
+    background: var(--canvas);
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    cursor: pointer;
+    flex-shrink: 0;
+    height: 24px;
+    position: relative;
+    transition: background-color 120ms;
+    width: 44px;
+  }
+  .switch::after {
+    background: var(--surface);
+    border-radius: 999px;
+    box-shadow: 0 1px 2px rgba(17, 17, 17, 0.35);
+    content: "";
+    height: 18px;
+    left: 2px;
+    position: absolute;
+    top: 2px;
+    transition: left 120ms;
+    width: 18px;
+  }
+  .switch[aria-checked="true"] {
+    background: var(--brand);
+    border-color: var(--brand-line);
+  }
+  .switch[aria-checked="true"]::after {
+    left: 22px;
+  }
+  .switch:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+
+  /* A secret or URL shown for copying: monospace digits, wraps anywhere. */
+  .code {
+    background: var(--canvas);
+    border-radius: 6px;
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 0.86rem;
+    overflow-wrap: anywhere;
+    padding: 2px 6px;
+  }
+  pre.code {
+    line-height: 1.5;
+    overflow-x: auto;
+    padding: 12px 14px;
+    white-space: pre-wrap;
+  }
+
   .skeleton {
     animation: skeleton-pulse 1.4s ease-in-out infinite;
     background: var(--canvas);
@@ -327,6 +379,10 @@
     .skeleton,
     .drawer {
       animation: none;
+    }
+    .switch,
+    .switch::after {
+      transition: none;
     }
     .btn {
       transition: none;

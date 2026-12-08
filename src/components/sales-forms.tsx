@@ -24,7 +24,7 @@ import {
   updateStageAction,
   winDealAction,
 } from "@/actions/sales";
-import type { CustomValues } from "@/db/schema";
+import type { CustomFieldEntity, CustomValues } from "@/db/schema";
 import type { FormState } from "@/lib/form-state";
 import { moneyInputValue } from "@/lib/money";
 import {
@@ -34,10 +34,12 @@ import {
   CUSTOM_FIELD_ENTITY_LABEL,
   CUSTOM_FIELD_TYPE_LABEL,
   LEAD_SOURCES,
-  customFieldName,
   type CustomFieldDef,
 } from "@/lib/sales";
+import { CustomFieldInputs } from "./custom-field-inputs";
 import { ActionForm, useServerAction } from "./forms";
+
+export { CustomFieldInputs };
 
 type Option = { id: string; name: string };
 type Company = Option & { lifecycle: "prospect" | "client" };
@@ -130,54 +132,6 @@ function SourceInput({ id, defaultValue }: { id: string; defaultValue?: string }
   );
 }
 
-/** Inputs for the custom fields an admin has added to this kind of record. */
-export function CustomFieldInputs({ defs, values }: { defs: CustomFieldDef[]; values?: CustomValues }) {
-  const prefix = useId();
-  if (defs.length === 0) return null;
-  return (
-    <div className="grid gap-4 sm:grid-cols-2">
-      {defs.map((def) => {
-        const id = `${prefix}-${def.id}`;
-        const name = customFieldName(def.id);
-        const value = values?.[def.id];
-        const text = typeof value === "string" ? value : "";
-        if (def.type === "checkbox") {
-          return (
-            <label key={def.id} className="flex items-center gap-2 self-end pb-2 font-semibold text-ink">
-              <input type="checkbox" name={name} defaultChecked={value === true} className="checkbox" />
-              {def.label}
-            </label>
-          );
-        }
-        return (
-          <Field key={def.id} label={def.label} htmlFor={id}>
-            {def.type === "select" ? (
-              <select id={id} name={name} className="select" defaultValue={def.options.includes(text) ? text : ""}>
-                <option value="">Not set</option>
-                {def.options.map((o) => (
-                  <option key={o} value={o}>
-                    {o}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                id={id}
-                name={name}
-                className="input"
-                type={def.type === "date" ? "date" : "text"}
-                inputMode={def.type === "number" ? "decimal" : undefined}
-                maxLength={500}
-                defaultValue={text}
-              />
-            )}
-          </Field>
-        );
-      })}
-    </div>
-  );
-}
-
 // Deals --------------------------------------------------------------------------
 
 export type DealFormData = {
@@ -248,7 +202,7 @@ export function DealCreateForm({
           <SourceInput id={`${id}-source`} />
         </Field>
       </div>
-      <CustomFieldInputs defs={defs} />
+      <CustomFieldInputs defs={defs} people={people} />
     </ActionForm>
   );
 }
@@ -320,7 +274,7 @@ export function DealForm({
           <SourceInput id={`${id}-source`} defaultValue={deal.source} />
         </Field>
       </div>
-      <CustomFieldInputs defs={defs} values={deal.customValues} />
+      <CustomFieldInputs defs={defs} values={deal.customValues} people={people} />
       <Field label="Notes" htmlFor={`${id}-notes`}>
         <textarea id={`${id}-notes`} name="notes" className="textarea" rows={4} maxLength={5000} defaultValue={deal.notes} />
       </Field>
@@ -491,7 +445,7 @@ export function LeadForm({ lead, people, defs }: { lead?: LeadFormData; people: 
           <OwnerSelect id={`${id}-owner`} people={people} defaultId={lead?.ownerId} />
         </Field>
       </div>
-      <CustomFieldInputs defs={defs} values={lead?.customValues} />
+      <CustomFieldInputs defs={defs} values={lead?.customValues} people={people} />
       <Field label="What they asked for" htmlFor={`${id}-message`}>
         <textarea id={`${id}-message`} name="message" className="textarea" rows={3} maxLength={5000} defaultValue={lead?.message} />
       </Field>
@@ -644,7 +598,7 @@ export function ContactForm({
           <OwnerSelect id={`${id}-owner`} people={people} defaultId={contact ? contact.ownerId : me} />
         </Field>
       </div>
-      <CustomFieldInputs defs={defs} values={contact?.customValues} />
+      <CustomFieldInputs defs={defs} values={contact?.customValues} people={people} />
       <Field label="Notes" htmlFor={`${id}-notes`}>
         <textarea id={`${id}-notes`} name="notes" className="textarea" rows={3} maxLength={5000} defaultValue={contact?.notes} />
       </Field>
@@ -849,7 +803,7 @@ export function StageForm({ stage }: { stage?: { id: string; name: string; proba
   );
 }
 
-export function CustomFieldForm({ field }: { field?: { id: string; label: string; type: string; options: string[] } }) {
+export function CustomFieldForm({ field, entities = CUSTOM_FIELD_ENTITIES }: { field?: { id: string; label: string; type: string; options: string[] }; entities?: CustomFieldEntity[] }) {
   const id = useId();
   const [type, setType] = useState(field?.type ?? "text");
   return (
@@ -865,7 +819,7 @@ export function CustomFieldForm({ field }: { field?: { id: string; label: string
         {field ? null : (
           <Field label="Add it to" htmlFor={`${id}-entity`} className="w-36">
             <select id={`${id}-entity`} name="entity" className="select">
-              {CUSTOM_FIELD_ENTITIES.map((e) => (
+              {entities.map((e) => (
                 <option key={e} value={e}>
                   {CUSTOM_FIELD_ENTITY_LABEL[e]}
                 </option>
@@ -888,7 +842,7 @@ export function CustomFieldForm({ field }: { field?: { id: string; label: string
           </Field>
         )}
       </div>
-      {type === "select" ? (
+      {type === "select" || type === "multi_select" ? (
         <Field label="Choices, separated by commas" htmlFor={`${id}-options`}>
           <input
             id={`${id}-options`}

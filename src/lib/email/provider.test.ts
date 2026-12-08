@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getDomain, registerDomain, verifyDomain } from "./domain";
-import { EmailSendError, emailSetup, fileProvider, resendProvider, type OutgoingEmail } from "./provider";
+import { EmailSendError, emailSetup, fileProvider, resendProvider, type OutgoingEmail, checkResendKey } from "./provider";
 
 const email: OutgoingEmail = {
   id: "0b6f2f0e-1111-4222-8333-444455556666",
@@ -143,6 +143,50 @@ describe("which provider is configured", () => {
   it("refuses a provider it does not know", () => {
     vi.stubEnv("EMAIL_PROVIDER", "pigeon");
     expect(emailSetup().ready).toBe(false);
+  });
+
+  it("uses a key connected on the Integrations page when the server has none", () => {
+    vi.stubEnv("EMAIL_PROVIDER", "");
+    vi.stubEnv("RESEND_API_KEY", "");
+    const setup = emailSetup("re_connected_key");
+    expect(setup.ready && setup.provider.name).toBe("resend");
+    expect(emailSetup(null).ready).toBe(false);
+  });
+
+  it("keeps writing to a folder in test mode, whatever key is connected", () => {
+    vi.stubEnv("EMAIL_PROVIDER", "file");
+    vi.stubEnv("RESEND_API_KEY", "");
+    const setup = emailSetup("re_connected_key");
+    expect(setup.ready && setup.provider.name).toBe("file");
+  });
+});
+
+describe("checking a key before it is saved", () => {
+  const answering = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+
+  it("accepts a key the provider accepts", async () => {
+    expect(await checkResendKey("re_good", answering(200, { data: [] }))).toEqual({ ok: true });
+  });
+
+  it("accepts a sending-only key, which the provider recognises but will not list domains for", async () => {
+    expect(await checkResendKey("re_sending", answering(401, { name: "restricted_api_key", message: "This API key is restricted to only send emails" }))).toEqual({ ok: true });
+  });
+
+  it("refuses a key the provider refuses, without repeating the key", async () => {
+    const result = await checkResendKey("re_bad_secret_value", answering(401, { name: "validation_error", message: "API key is invalid" }));
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.error).not.toContain("re_bad_secret_value");
+    expect((await checkResendKey("re_x", answering(403, {}))).ok).toBe(false);
+  });
+
+  it("reports an outage as an outage, not as a bad key", async () => {
+    const down = (async () => {
+      throw new Error("connect ECONNREFUSED");
+    }) as unknown as typeof fetch;
+    const result = await checkResendKey("re_any", down);
+    expect(!result.ok && result.error).toMatch(/Could not reach/);
+    const broken = await checkResendKey("re_any", answering(500, { message: "Internal error" }));
+    expect(!broken.ok && broken.error).toMatch(/answered 500/);
   });
 });
 

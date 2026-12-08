@@ -27,6 +27,7 @@ import {
 import { isUuid } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
 import { Attachments } from "@/components/attachments";
+import { CustomFieldsCard } from "@/components/custom-fields-card";
 
 export const metadata: Metadata = { title: "Deal" };
 
@@ -205,6 +206,9 @@ export default async function DealPage({ params }: { params: Promise<{ id: strin
           Files
         </h2>
         <Attachments user={user} entity="deal" entityId={deal.id} />
+        <div className="mt-4 empty:hidden">
+          <CustomFieldsCard user={user} entity="deal" recordId={deal.id} only={["file"]} title="File fields" />
+        </div>
       </section>
 
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">

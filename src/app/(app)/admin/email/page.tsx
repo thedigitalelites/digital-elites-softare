@@ -9,8 +9,7 @@ import { emailMessages, emailSuppressions } from "@/db/schema";
 import { can } from "@/lib/access";
 import { requireCan } from "@/lib/auth";
 import { domainReady } from "@/lib/email/domain";
-import { emailReady } from "@/lib/email/outbox";
-import { emailSetup } from "@/lib/email/provider";
+import { emailReady, resolveEmailSetup } from "@/lib/email/outbox";
 import { relativeTime } from "@/lib/format";
 import { getWorkspace } from "@/lib/workspace";
 
@@ -39,7 +38,7 @@ export default async function EmailSettingsPage() {
     db.select().from(emailMessages).orderBy(desc(emailMessages.createdAt)).limit(40),
     db.select().from(emailSuppressions).orderBy(desc(emailSuppressions.createdAt)).limit(200),
   ]);
-  const setup = emailSetup();
+  const setup = await resolveEmailSetup();
   const toFolder = setup.ready && setup.provider.name === "file";
   const records = ws?.emailDomainRecords ?? [];
   const now = new Date();

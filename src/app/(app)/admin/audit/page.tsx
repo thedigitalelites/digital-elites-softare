@@ -47,7 +47,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
               {rows.slice(0, AUDIT_PAGE_SIZE).map((r) => (
                 <tr key={r.id}>
                   <td className="tabular whitespace-nowrap text-body">{stamp.format(r.createdAt)}</td>
-                  <td className="font-semibold text-ink">{r.actorName ?? "Removed user"}</td>
+                  <td className="font-semibold text-ink">{r.actorName ?? (r.actorId ? "Removed user" : (r.via ?? "System"))}</td>
                   <td>{r.summary}</td>
                   <td className="text-muted">{r.action}</td>
                 </tr>

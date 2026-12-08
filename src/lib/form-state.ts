@@ -6,6 +6,8 @@ export type FormState = {
   link?: string;
   /** Recovery codes, shown once right after two-factor sign-in is switched on or the codes are replaced. */
   codes?: string[];
+  /** A secret shown once, right after it is made: an API token, a signing secret, a webhook address. */
+  secret?: { label: string; value: string };
 };
 
 export const emptyState: FormState = {};

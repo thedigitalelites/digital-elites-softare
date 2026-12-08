@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  bigserial,
   boolean,
   date,
   doublePrecision,
@@ -31,8 +32,19 @@ export const clientLifecycleEnum = pgEnum("client_lifecycle", ["prospect", "clie
 export const dealStatusEnum = pgEnum("deal_status", ["open", "won", "lost"]);
 export const leadStatusEnum = pgEnum("lead_status", ["new", "working", "converted", "disqualified"]);
 export const activityTypeEnum = pgEnum("activity_type", ["note", "call", "email", "meeting", "todo"]);
-export const customFieldTypeEnum = pgEnum("custom_field_type", ["text", "number", "date", "select", "checkbox"]);
-export const customFieldEntityEnum = pgEnum("custom_field_entity", ["deal", "contact", "lead"]);
+export const customFieldTypeEnum = pgEnum("custom_field_type", [
+  "text",
+  "number",
+  "date",
+  "select",
+  "checkbox",
+  "money",
+  "multi_select",
+  "person",
+  "url",
+  "file",
+]);
+export const customFieldEntityEnum = pgEnum("custom_field_entity", ["deal", "contact", "lead", "client", "project", "task", "employee"]);
 export const quoteStatusEnum = pgEnum("quote_status", ["draft", "sent", "accepted", "declined"]);
 export const invoiceStatusEnum = pgEnum("invoice_status", ["draft", "sent", "paid", "void"]);
 export const expenseStatusEnum = pgEnum("expense_status", ["submitted", "approved", "rejected"]);
@@ -148,6 +160,7 @@ export const clients = pgTable("clients", {
   taxId: text("tax_id").notNull().default(""),
   /** Optional link to the client's Google Drive folder. */
   driveUrl: text("drive_url").notNull().default(""),
+  customValues: jsonb("custom_values").$type<CustomValues>().notNull().default({}),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   createdBy: uuid("created_by"),
   createdAt: createdAt(),
@@ -234,6 +247,9 @@ export const projects = pgTable(
     clientVisible: boolean("client_visible").notNull().default(false),
     /** Optional link to the project's Google Drive folder. */
     driveUrl: text("drive_url").notNull().default(""),
+    /** The person who answers for the project. Automations can notify or assign "the project lead". */
+    leadId: uuid("lead_id").references(() => users.id, { onDelete: "set null" }),
+    customValues: jsonb("custom_values").$type<CustomValues>().notNull().default({}),
     taskSeq: integer("task_seq").notNull().default(0),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
@@ -293,6 +309,7 @@ export const tasks = pgTable(
     /** Tasks are shown in the client portal only when this and the project's flag are both on. */
     clientVisible: boolean("client_visible").notNull().default(true),
     completedAt: timestamp("completed_at", { withTimezone: true }),
+    customValues: jsonb("custom_values").$type<CustomValues>().notNull().default({}),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -539,7 +556,7 @@ export const activities = pgTable(
   ],
 );
 
-/** Extra fields an admin adds to deals, contacts or leads. */
+/** Extra fields an admin adds to a kind of record. */
 export const customFields = pgTable(
   "custom_fields",
   {
@@ -547,7 +564,7 @@ export const customFields = pgTable(
     entity: customFieldEntityEnum("entity").notNull(),
     label: text("label").notNull(),
     type: customFieldTypeEnum("type").notNull().default("text"),
-    /** Choices for a select field. */
+    /** Choices for a dropdown or multi-select field. */
     options: jsonb("options").$type<string[]>().notNull().default([]),
     position: integer("position").notNull().default(0),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
@@ -717,6 +734,8 @@ export const employees = pgTable("employees", {
   emergencyPhone: text("emergency_phone").notNull().default(""),
   /** Seen only by people with People access, never by the employee. */
   hrNotes: text("hr_notes").notNull().default(""),
+  /** Custom fields. Like the HR notes, seen only by people with People access. */
+  customValues: jsonb("custom_values").$type<CustomValues>().notNull().default({}),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -1021,6 +1040,295 @@ export const jobRuns = pgTable(
   (t) => [primaryKey({ columns: [t.job, t.period] })],
 );
 
+// Automations, API and webhooks ---------------------------------------------------
+
+/** What an event carries besides its type and record. */
+export type EventPayload = {
+  summary?: string;
+  /** Field name to [before, after], for "field changed" triggers. */
+  changes?: Record<string, [unknown, unknown]>;
+  /** Free data: the body of an incoming webhook, the fields of a submitted form. */
+  data?: Record<string, unknown>;
+};
+
+/**
+ * Things that happened to records. A row is written in the same transaction as
+ * the audit entry it comes from; the worker turns rows into automation runs and
+ * webhook deliveries, and the API serves them as a feed.
+ */
+export const events = pgTable(
+  "events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Rising number, used as the cursor of the API feed. */
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    /** Dotted name, e.g. task.updated or payment.received. See src/lib/events.ts. */
+    type: text("type").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id").notNull(),
+    actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+    payload: jsonb("payload").$type<EventPayload>().notNull().default({}),
+    /** The automation run that caused this event, and how deep the chain is. Stops loops. */
+    causedByRunId: uuid("caused_by_run_id"),
+    depth: integer("depth").notNull().default(0),
+    dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("events_seq_unique").on(t.seq),
+    index("events_pending_idx").on(t.createdAt).where(sql`${t.dispatchedAt} is null`),
+    index("events_type_idx").on(t.type, t.createdAt),
+  ],
+);
+
+export type AutomationTrigger = Record<string, unknown> & { kind: string };
+export type AutomationConditions = { match: "all" | "any"; rules: { field: string; op: string; value?: string }[] };
+export type AutomationStep = Record<string, unknown> & { kind: string };
+
+/** A rule: when the trigger happens and the conditions hold, run the steps in order. */
+export const automations = pgTable(
+  "automations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    /** projects, sales, finance or general. Decides which module lead may switch a template on and off. */
+    module: text("module").notNull().default("general"),
+    enabled: boolean("enabled").notNull().default(false),
+    /** Set on the ready-made automations, so each exists once. */
+    templateKey: text("template_key").unique(),
+    trigger: jsonb("trigger").$type<AutomationTrigger>().notNull(),
+    conditions: jsonb("conditions").$type<AutomationConditions>().notNull().default({ match: "all", rules: [] }),
+    steps: jsonb("steps").$type<AutomationStep[]>().notNull().default([]),
+    /** For schedule triggers: when it runs next. */
+    nextRunAt: timestamp("next_run_at", { withTimezone: true }),
+    lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("automations_enabled_idx").on(t.enabled)],
+);
+
+export type RunLogEntry = { at: string; step: number | null; label: string; ok: boolean; detail: string };
+
+/** One execution of an automation, with what each step did. */
+export const automationRuns = pgTable(
+  "automation_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    automationId: uuid("automation_id")
+      .notNull()
+      .references(() => automations.id, { onDelete: "cascade" }),
+    /** queued, running, waiting, retrying, succeeded, failed or skipped */
+    status: text("status").notNull().default("queued"),
+    /** What set it off, in words, for the run log. */
+    reason: text("reason").notNull().default(""),
+    eventId: uuid("event_id"),
+    entityType: text("entity_type"),
+    entityId: text("entity_id"),
+    /** The event payload and anything earlier steps produced. */
+    context: jsonb("context").$type<Record<string, unknown>>().notNull().default({}),
+    stepIndex: integer("step_index").notNull().default(0),
+    /** When a queued, waiting or retrying run is next due. */
+    resumeAt: timestamp("resume_at", { withTimezone: true }).notNull().defaultNow(),
+    attempts: integer("attempts").notNull().default(0),
+    error: text("error").notNull().default(""),
+    log: jsonb("log").$type<RunLogEntry[]>().notNull().default([]),
+    /** Stops a date or schedule trigger from firing twice for the same record and day. */
+    dedupeKey: text("dedupe_key"),
+    depth: integer("depth").notNull().default(0),
+    /** Set while a worker is running it. A run left locked for long means the worker stopped part-way. */
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("automation_runs_automation_idx").on(t.automationId, t.createdAt),
+    index("automation_runs_due_idx").on(t.resumeAt).where(sql`${t.status} in ('queued', 'waiting', 'retrying')`),
+    uniqueIndex("automation_runs_dedupe_unique").on(t.automationId, t.dedupeKey),
+  ],
+);
+
+/**
+ * Tokens for the REST API. The raw token is shown once; only its SHA-256 is
+ * stored. A personal token acts as its owner, a service token as the role it
+ * is bound to; both are narrowed further by their scopes.
+ */
+export const apiTokens = pgTable(
+  "api_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    /** personal or service */
+    kind: text("kind").notNull(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    roleId: uuid("role_id").references(() => roles.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    /** The start of the token, so it can be recognised in the list. */
+    hint: text("hint").notNull(),
+    /** e.g. ["projects:read", "sales:write"] */
+    scopes: jsonb("scopes").$type<string[]>().notNull().default([]),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("api_tokens_user_idx").on(t.userId)],
+);
+
+/** Request counters per key and time window, for API tokens and incoming webhooks. */
+export const rateWindows = pgTable(
+  "rate_windows",
+  {
+    key: text("key").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.windowStart] })],
+);
+
+/** Somewhere events are sent: an n8n or Zapier webhook URL, or a script of your own. */
+export const webhookEndpoints = pgTable("webhook_endpoints", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  url: text("url").notNull(),
+  /** The signing secret, encrypted. Shown once when created or rolled. */
+  secretSealed: text("secret_sealed").notNull(),
+  /** Event types to send. Empty sends only what an automation step asks for. */
+  events: jsonb("events").$type<string[]>().notNull().default([]),
+  enabled: boolean("enabled").notNull().default(true),
+  /** Off by default: amounts are left out of what is sent. */
+  includeMoney: boolean("include_money").notNull().default(false),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
+/** One event sent to one endpoint, with every attempt counted. */
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    endpointId: uuid("endpoint_id")
+      .notNull()
+      .references(() => webhookEndpoints.id, { onDelete: "cascade" }),
+    eventId: uuid("event_id"),
+    eventType: text("event_type").notNull(),
+    /** The exact body sent, so a retry sends the same thing. */
+    body: text("body").notNull(),
+    /** pending, delivered or failed */
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    /** Null when no further automatic attempt is planned. */
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    /** Set when an automation step owns the delivery; the run then decides when to try again. */
+    runId: uuid("run_id"),
+    responseStatus: integer("response_status"),
+    responseSnippet: text("response_snippet").notNull().default(""),
+    error: text("error").notNull().default(""),
+    createdAt: createdAt(),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("webhook_deliveries_endpoint_idx").on(t.endpointId, t.createdAt),
+    index("webhook_deliveries_due_idx").on(t.nextAttemptAt).where(sql`${t.status} = 'pending' and ${t.nextAttemptAt} is not null`),
+  ],
+);
+
+/** A place that may send data in: a website form, n8n, Zapier. Each has its own URL. */
+export const webhookSources = pgTable("webhook_sources", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  /** SHA-256 of the token in the URL, for lookup. */
+  tokenHash: text("token_hash").notNull().unique(),
+  /** The same token, encrypted, so an admin can copy the URL again. */
+  tokenSealed: text("token_sealed").notNull(),
+  /** Optional signing secret, encrypted. When set, requests must carry a valid signature. */
+  secretSealed: text("secret_sealed"),
+  enabled: boolean("enabled").notNull().default(true),
+  lastReceivedAt: timestamp("last_received_at", { withTimezone: true }),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
+/** What each incoming webhook call carried and whether it was accepted. Kept for 30 days. */
+export const webhookReceipts = pgTable(
+  "webhook_receipts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sourceId: uuid("source_id")
+      .notNull()
+      .references(() => webhookSources.id, { onDelete: "cascade" }),
+    /** accepted or rejected */
+    status: text("status").notNull(),
+    reason: text("reason").notNull().default(""),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [index("webhook_receipts_source_idx").on(t.sourceId, t.createdAt)],
+);
+
+/** A service connected on the Integrations page. One row per provider. */
+export const integrationConnections = pgTable("integration_connections", {
+  provider: text("provider").primaryKey(),
+  /** connected or error */
+  status: text("status").notNull().default("connected"),
+  /** API key or tokens, encrypted. Never returned to the browser. */
+  credentialsSealed: text("credentials_sealed").notNull(),
+  /** What to show for the connection, e.g. the end of the key. */
+  label: text("label").notNull().default(""),
+  lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+  lastError: text("last_error").notNull().default(""),
+  connectedBy: uuid("connected_by").references(() => users.id, { onDelete: "set null" }),
+  connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const integrationLogs = pgTable(
+  "integration_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    provider: text("provider").notNull(),
+    /** info or error */
+    level: text("level").notNull().default("info"),
+    message: text("message").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("integration_logs_provider_idx").on(t.provider, t.createdAt)],
+);
+
+export type TemplateData = {
+  /** Task list, checklist and project templates: the items to create. `list` names one of a project template's lists. */
+  items?: { title: string; description?: string; dueInDays?: number | null; priority?: string; list?: string }[];
+  /** Project templates: the lists to create. */
+  lists?: string[];
+  /** Form templates: the fields to ask for. */
+  fields?: { label: string; type: string; required?: boolean }[];
+};
+
+/** Reusable starting points: projects, task lists, checklists, emails, messages, documents and forms. */
+export const templates = pgTable(
+  "templates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** project, task_list, checklist, email, message, document or form */
+    kind: text("kind").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    /** Emails only. May hold merge fields. */
+    subject: text("subject").notNull().default(""),
+    /** The text of an email, message or document. May hold merge fields like {{client.name}}. */
+    body: text("body").notNull().default(""),
+    data: jsonb("data").$type<TemplateData>().notNull().default({}),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("templates_kind_idx").on(t.kind)],
+);
+
 export type Role = (typeof roleEnum.enumValues)[number];
 export type ProjectStatus = (typeof projectStatusEnum.enumValues)[number];
 export type StatusCategory = (typeof statusCategoryEnum.enumValues)[number];
@@ -1031,8 +1339,11 @@ export type LeadStatus = (typeof leadStatusEnum.enumValues)[number];
 export type ActivityType = (typeof activityTypeEnum.enumValues)[number];
 export type CustomFieldType = (typeof customFieldTypeEnum.enumValues)[number];
 export type CustomFieldEntity = (typeof customFieldEntityEnum.enumValues)[number];
-/** Text, number and select values are stored as strings; checkboxes as booleans. */
-export type CustomValues = Record<string, string | boolean>;
+/**
+ * Most values are stored as strings (money in minor units, a person as their id,
+ * a file as the id of an attachment); checkboxes as booleans and multi-selects as lists.
+ */
+export type CustomValues = Record<string, string | boolean | string[]>;
 export type QuoteStatus = (typeof quoteStatusEnum.enumValues)[number];
 export type InvoiceStatus = (typeof invoiceStatusEnum.enumValues)[number];
 export type ExpenseStatus = (typeof expenseStatusEnum.enumValues)[number];
@@ -1042,3 +1353,6 @@ export type ChecklistKind = (typeof checklistKindEnum.enumValues)[number];
 export type PayPeriod = (typeof payPeriodEnum.enumValues)[number];
 export type RoleRow = typeof roles.$inferSelect;
 export type FileRow = typeof files.$inferSelect;
+export type AutomationRow = typeof automations.$inferSelect;
+export type AutomationRunRow = typeof automationRuns.$inferSelect;
+export type TemplateRow = typeof templates.$inferSelect;

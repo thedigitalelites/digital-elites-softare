@@ -26,6 +26,8 @@ const { chromium, BASE, OUT, BACKUP_DIR, FILES_DIR, SHOTS, PW, DATABASE_URL, STA
 const { check, seen, section, notFound, sleep, until, download, raw, login, signIn, signOut, settled, setUpTwoFactor, nextCode, forgetSecret, waitForMail, mailCount, mailbox, linkIn, finish, fail } = L;
 
 const ROOT = path.join(import.meta.dirname, "..");
+/** One migration per milestone; a backup records how many had been applied. */
+const MIGRATIONS = JSON.parse(fs.readFileSync(path.join(ROOT, "drizzle/meta/_journal.json"), "utf8")).entries.length;
 const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
 const money = (cents) => {
   const whole = Math.round(cents / 100).toLocaleString("en-US");
@@ -626,7 +628,9 @@ const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2
   // is run on demand here so the walkthrough does not wait for the minute to come round.
   const runDigests = () => runScript("worker.ts", ["--once", "digests"]);
   const digestsTo = (address, from) => mailbox().slice(from).filter((m) => m.to.includes(address) && /Your daily digest/.test(m.html));
-  // Today's digest may already have gone out when the worker started, so the marker is cleared.
+  // Whether today's digest went out when the worker started depends on the time of day the walkthrough
+  // runs at. Either way this part starts clean: nothing left waiting for a digest, and none recorded for today.
+  await db.query("update notifications set email_done_at = now() where email_mode = 'digest' and email_done_at is null and user_id = (select id from users where email = 'aisha@example.com')");
   await db.query("update users set last_digest_on = null where email = 'aisha@example.com'");
   await saveNotifications(aisha, async (page) => {
     await page.getByLabel("Comment on my item: by email").selectOption("digest");
@@ -799,7 +803,7 @@ const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2
   check("backups older than 30 days, and weekly ones older than 6 months, are removed; a 100-day-old weekly copy is kept", lastRun.pruned === 4 && !fs.existsSync(path.join(BACKUP_DIR, "daily/tde-2026-01-05.dump")) && !fs.existsSync(path.join(BACKUP_DIR, "weekly/tde-2026-01-04.dump")) && fs.existsSync(path.join(BACKUP_DIR, recentWeekly)), JSON.stringify(lastRun));
   const manifest = JSON.parse(fs.readFileSync(path.join(BACKUP_DIR, "daily", `tde-${day}.json`), "utf8"));
   const dumpBytes = fs.readFileSync(path.join(BACKUP_DIR, "daily", `tde-${day}.dump`));
-  check("the manifest records the checksum, the migrations and the row counts", manifest.sha256 === crypto.createHash("sha256").update(dumpBytes).digest("hex") && manifest.sha256 === lastRun.sha256 && manifest.migrations === 5 && manifest.counts.users === (await one("select count(*)::int as n from users")).n && manifest.counts.files === (await one("select count(*)::int as n from files")).n, JSON.stringify(manifest));
+  check("the manifest records the checksum, the migrations and the row counts", manifest.sha256 === crypto.createHash("sha256").update(dumpBytes).digest("hex") && manifest.sha256 === lastRun.sha256 && manifest.migrations === MIGRATIONS && manifest.counts.users === (await one("select count(*)::int as n from users")).n && manifest.counts.files === (await one("select count(*)::int as n from files")).n, JSON.stringify(manifest));
   await owner.reload();
   await shot(owner, "m5-06-backups");
 
@@ -826,7 +830,7 @@ const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2
   const stagingRow = (await staging.query("select (select count(*)::int from users) as users, (select count(*)::int from tasks) as tasks, (select count(*)::int from files) as files, (select name from users where email = 'noor@example.com') as noor, (select count(*)::int from drizzle.__drizzle_migrations) as migrations")).rows[0];
   await staging.end();
   const liveRow = await one("select (select count(*)::int from users) as users, (select count(*)::int from tasks) as tasks");
-  check("staging holds the same people, tasks, files and migrations as the backup", stagingRow.users === manifest.counts.users && stagingRow.tasks === manifest.counts.tasks && stagingRow.files === manifest.counts.files && stagingRow.noor === "Noor Hassan" && stagingRow.migrations === 5 && liveRow.users >= stagingRow.users, JSON.stringify(stagingRow));
+  check("staging holds the same people, tasks, files and migrations as the backup", stagingRow.users === manifest.counts.users && stagingRow.tasks === manifest.counts.tasks && stagingRow.files === manifest.counts.files && stagingRow.noor === "Noor Hassan" && stagingRow.migrations === MIGRATIONS && liveRow.users >= stagingRow.users, JSON.stringify(stagingRow));
 
   // The restored copy is a working suite: start the app on it and sign in.
   const stagingPort = String(Number(new URL(BASE).port) + 1);

@@ -13,14 +13,14 @@ import {
 import { emptyState, type FormState } from "@/lib/form-state";
 
 /** A single-use link the server returned for handing over by hand, in a box that is easy to copy from. */
-export function LinkToCopy({ link }: { link: string }) {
+export function LinkToCopy({ link, label = "Link to copy" }: { link: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <span className="mt-2 flex flex-wrap items-center gap-2">
       <input
         readOnly
         value={link}
-        aria-label="Link to copy"
+        aria-label={label}
         className="input tabular h-8 min-w-0 flex-1 text-[0.9rem]"
         onFocus={(e) => e.currentTarget.select()}
       />
@@ -40,6 +40,16 @@ export function LinkToCopy({ link }: { link: string }) {
   );
 }
 
+/** A secret the server returned for copying now, because it is not shown again. */
+function SecretOnce({ secret }: { secret: { label: string; value: string } }) {
+  return (
+    <span className="mt-2 block" data-secret>
+      <span className="font-semibold">{secret.label}</span>
+      <LinkToCopy link={secret.value} label={secret.label} />
+    </span>
+  );
+}
+
 export function FormMessage({ state }: { state: FormState }) {
   if (state.error) {
     return (
@@ -53,6 +63,7 @@ export function FormMessage({ state }: { state: FormState }) {
       <div role="status" className="alert alert-ok">
         {state.ok}
         {state.link ? <LinkToCopy link={state.link} /> : null}
+        {state.secret ? <SecretOnce secret={state.secret} /> : null}
       </div>
     );
   }
@@ -254,6 +265,7 @@ export function ResultButton({
         <span role="status" className="text-[0.9rem] text-body">
           {result.ok}
           {result.link ? <LinkToCopy link={result.link} /> : null}
+          {result.secret ? <SecretOnce secret={result.secret} /> : null}
         </span>
       ) : null}
     </span>

@@ -40,7 +40,9 @@ import {
 } from "@/lib/forms";
 import { parseMoney } from "@/lib/money";
 import { insertProject } from "@/lib/project-create";
-import { dealRef, parseOptions, readCustomValues, type CustomFieldDef } from "@/lib/sales";
+import { fieldDefsFor, peopleForFields } from "@/lib/custom-field-data";
+import { CUSTOM_FIELD_ENTITY_LABEL, FILE_FIELD_ENTITIES, MAX_CUSTOM_FIELDS, hasChoices, parseOptions, readCustomValues } from "@/lib/custom-fields";
+import { dealRef } from "@/lib/sales";
 
 // Shared pieces ----------------------------------------------------------------
 
@@ -71,24 +73,29 @@ const zMoney = z
 
 const zOptId = zOptionalId.optional().transform((v) => v ?? null);
 
-async function customDefs(entity: CustomFieldEntity): Promise<CustomFieldDef[]> {
-  return db
-    .select({ id: customFields.id, label: customFields.label, type: customFields.type, options: customFields.options })
-    .from(customFields)
-    .where(and(eq(customFields.entity, entity), isNull(customFields.archivedAt)));
-}
-
-/** Reads the custom field inputs of a form, keeping stored values of archived fields untouched. */
+/**
+ * Reads the custom field inputs of a submitted form. Only the fields this
+ * person may see are read: values of the others (a money field, for someone
+ * who may not see money) are kept exactly as stored. File fields are set on
+ * the record's own page, where its attachments are, so they are kept too.
+ */
 async function customValuesFrom(
+  user: SessionUser,
   entity: CustomFieldEntity,
   formData: FormData,
   existing: CustomValues = {},
 ): Promise<{ values: CustomValues } | { error: string }> {
-  const defs = await customDefs(entity);
-  const result = readCustomValues(defs, (name) => {
-    const v = formData.get(name);
-    return typeof v === "string" ? v : undefined;
-  });
+  const defs = (await fieldDefsFor(user, entity)).filter((def) => def.type !== "file");
+  const people = defs.some((def) => def.type === "person") ? new Set((await peopleForFields()).map((p) => p.id)) : undefined;
+  const result = readCustomValues(
+    defs,
+    (name) =>
+      formData
+        .getAll(name)
+        .filter((v): v is string => typeof v === "string")
+        .join(","),
+    { people },
+  );
   if ("error" in result) return result;
   const kept = { ...existing };
   for (const def of defs) delete kept[def.id];
@@ -135,6 +142,11 @@ async function resolveCompany(
   return found?.id ?? null;
 }
 
+async function stageName(stageId: string): Promise<string> {
+  const [row] = await db.select({ name: pipelineStages.name }).from(pipelineStages).where(eq(pipelineStages.id, stageId)).limit(1);
+  return row?.name ?? "";
+}
+
 async function nextDealNumber(tx: Tx): Promise<number> {
   const [row] = await tx
     .update(workspace)
@@ -175,7 +187,7 @@ export async function createDealAction(_prev: FormState, formData: FormData): Pr
   const { newCompany, clientId, ...values } = parsed.data;
   const owner = await checkOwner(values.ownerId ?? user.id);
   if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
-  const custom = await customValuesFrom("deal", formData);
+  const custom = await customValuesFrom(user, "deal", formData);
   if ("error" in custom) return fail(custom.error);
   const [stage] = await db.select({ id: pipelineStages.id }).from(pipelineStages).where(eq(pipelineStages.id, values.stageId)).limit(1);
   if (!stage) return fail("That stage no longer exists. Reload the page.");
@@ -227,12 +239,15 @@ export async function updateDealAction(_prev: FormState, formData: FormData): Pr
   if (!current) return fail("That deal no longer exists.");
   const owner = await checkOwner(values.ownerId);
   if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
-  const custom = await customValuesFrom("deal", formData, current.customValues);
+  const custom = await customValuesFrom(user, "deal", formData, current.customValues);
   if ("error" in custom) return fail(custom.error);
   // A closed deal keeps the stage it closed in, so reports stay truthful.
   const stageId = current.status === "open" ? values.stageId : current.stageId;
-  const [stage] = await db.select({ id: pipelineStages.id }).from(pipelineStages).where(eq(pipelineStages.id, stageId)).limit(1);
+  const [stage] = await db.select({ id: pipelineStages.id, name: pipelineStages.name }).from(pipelineStages).where(eq(pipelineStages.id, stageId)).limit(1);
   if (!stage) return fail("That stage no longer exists. Reload the page.");
+  const changes: Record<string, [unknown, unknown]> = {};
+  if (stageId !== current.stageId) changes.stage = [await stageName(current.stageId), stage.name];
+  if (owner.id !== current.ownerId) changes.owner = [current.ownerId, owner.id];
 
   await db.transaction(async (tx) => {
     const company = await resolveCompany(tx, { clientId, newCompany }, user);
@@ -250,7 +265,7 @@ export async function updateDealAction(_prev: FormState, formData: FormData): Pr
       })
       .where(eq(deals.id, id));
     await audit(
-      { actorId: user.id, action: "deal.update", entityType: "deal", entityId: id, summary: `updated the deal ${dealRef(current.number)} ${values.title}` },
+      { actorId: user.id, action: "deal.update", entityType: "deal", entityId: id, summary: `updated the deal ${dealRef(current.number)} ${values.title}`, changes },
       tx,
     );
     if (owner.id && owner.id !== current.ownerId) {
@@ -286,7 +301,7 @@ export async function moveDealAction(dealId: string, stageId: string, position: 
       .where(eq(deals.id, dealId));
     if (stageId !== deal.stageId) {
       await audit(
-        { actorId: user.id, action: "deal.stage", entityType: "deal", entityId: dealId, summary: `moved ${dealRef(deal.number)} ${deal.title} to ${stage.name}` },
+        { actorId: user.id, action: "deal.stage", entityType: "deal", entityId: dealId, summary: `moved ${dealRef(deal.number)} ${deal.title} to ${stage.name}`, changes: { stage: [await stageName(deal.stageId), stage.name] } },
         tx,
       );
     }
@@ -372,6 +387,7 @@ export async function winDealAction(_prev: FormState, formData: FormData): Promi
           entityId: deal.id,
           summary: `won the deal ${dealRef(deal.number)} ${deal.title}`,
           meta: { amount: deal.amount, projectId },
+          changes: { status: ["open", "won"] },
         },
         tx,
       );
@@ -411,6 +427,7 @@ export async function loseDealAction(_prev: FormState, formData: FormData): Prom
     entityId: parsed.data.id,
     summary: `marked ${dealRef(deal.number)} ${deal.title} as lost`,
     meta: { reason: parsed.data.reason },
+    changes: { status: ["open", "lost"], lost_reason: ["", parsed.data.reason] },
   });
   refresh();
   return { ok: "Deal marked as lost." };
@@ -425,7 +442,7 @@ export async function reopenDealAction(dealId: string): Promise<FormState> {
     .where(and(eq(deals.id, dealId), inArray(deals.status, ["won", "lost"])))
     .returning({ number: deals.number, title: deals.title });
   if (!deal) return fail("This deal is already open or no longer exists.");
-  await audit({ actorId: user.id, action: "deal.reopen", entityType: "deal", entityId: dealId, summary: `reopened ${dealRef(deal.number)} ${deal.title}` });
+  await audit({ actorId: user.id, action: "deal.reopen", entityType: "deal", entityId: dealId, summary: `reopened ${dealRef(deal.number)} ${deal.title}`, changes: { status: [null, "open"] } });
   refresh();
   return { ok: "Deal reopened." };
 }
@@ -457,7 +474,7 @@ export async function createLeadAction(_prev: FormState, formData: FormData): Pr
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const owner = await checkOwner(parsed.data.ownerId);
   if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
-  const custom = await customValuesFrom("lead", formData);
+  const custom = await customValuesFrom(user, "lead", formData);
   if ("error" in custom) return fail(custom.error);
   const [row] = await db
     .insert(leads)
@@ -480,7 +497,7 @@ export async function updateLeadAction(_prev: FormState, formData: FormData): Pr
   if (!current) return fail("That lead no longer exists.");
   const owner = await checkOwner(values.ownerId);
   if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
-  const custom = await customValuesFrom("lead", formData, current.customValues);
+  const custom = await customValuesFrom(user, "lead", formData, current.customValues);
   if ("error" in custom) return fail(custom.error);
   await db.update(leads).set({ ...values, ownerId: owner.id, customValues: custom.values, updatedAt: new Date() }).where(eq(leads.id, id));
   await audit({ actorId: user.id, action: "lead.update", entityType: "lead", entityId: id, summary: `updated the lead ${values.name}` });
@@ -502,7 +519,7 @@ export async function setLeadStatusAction(leadId: string, status: string): Promi
     .where(and(eq(leads.id, leadId), inArray(leads.status, ["new", "working", "disqualified"])))
     .returning({ name: leads.name });
   if (!lead) return fail("A converted lead cannot be changed.");
-  await audit({ actorId: user.id, action: "lead.status", entityType: "lead", entityId: leadId, summary: `marked the lead ${lead.name} as ${parsed.data}` });
+  await audit({ actorId: user.id, action: "lead.status", entityType: "lead", entityId: leadId, summary: `marked the lead ${lead.name} as ${parsed.data}`, changes: { status: [null, parsed.data] } });
   refresh();
   return {};
 }
@@ -517,7 +534,7 @@ export async function disqualifyLeadAction(_prev: FormState, formData: FormData)
     .where(and(eq(leads.id, parsed.data.id), inArray(leads.status, ["new", "working"])))
     .returning({ name: leads.name });
   if (!lead) return fail("This lead is already closed or no longer exists.");
-  await audit({ actorId: user.id, action: "lead.disqualify", entityType: "lead", entityId: parsed.data.id, summary: `disqualified the lead ${lead.name}`, meta: { reason: parsed.data.reason } });
+  await audit({ actorId: user.id, action: "lead.disqualify", entityType: "lead", entityId: parsed.data.id, summary: `disqualified the lead ${lead.name}`, meta: { reason: parsed.data.reason }, changes: { status: [null, "disqualified"] } });
   refresh();
   return { ok: "Lead disqualified." };
 }
@@ -589,7 +606,7 @@ export async function convertLeadAction(_prev: FormState, formData: FormData): P
       .returning({ id: deals.id });
     await tx.update(leads).set({ status: "converted", disqualifiedReason: "", updatedAt: new Date() }).where(eq(leads.id, lead.id));
     await audit(
-      { actorId: user.id, action: "lead.convert", entityType: "lead", entityId: lead.id, summary: `converted the lead ${lead.name} into ${dealRef(number)} ${input.title}` },
+      { actorId: user.id, action: "lead.convert", entityType: "lead", entityId: lead.id, summary: `converted the lead ${lead.name} into ${dealRef(number)} ${input.title}`, changes: { status: [lead.status, "converted"] } },
       tx,
     );
     return { dealId: deal.id };
@@ -627,7 +644,7 @@ export async function createContactAction(_prev: FormState, formData: FormData):
   const { newCompany, clientId, ...values } = parsed.data;
   const owner = await checkOwner(values.ownerId ?? user.id);
   if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
-  const custom = await customValuesFrom("contact", formData);
+  const custom = await customValuesFrom(user, "contact", formData);
   if ("error" in custom) return fail(custom.error);
   await db.transaction(async (tx) => {
     const company = await resolveCompany(tx, { clientId, newCompany }, user);
@@ -650,7 +667,7 @@ export async function updateContactAction(_prev: FormState, formData: FormData):
   if (!current) return fail("That contact no longer exists.");
   const owner = await checkOwner(values.ownerId);
   if (!owner.ok) return fail("Choose an owner whose role includes Sales.");
-  const custom = await customValuesFrom("contact", formData, current.customValues);
+  const custom = await customValuesFrom(user, "contact", formData, current.customValues);
   if ("error" in custom) return fail(custom.error);
   await db.transaction(async (tx) => {
     const company = await resolveCompany(tx, { clientId, newCompany }, user);
@@ -711,7 +728,7 @@ export async function promoteProspectAction(clientId: string): Promise<FormState
     .where(and(eq(clients.id, clientId), eq(clients.lifecycle, "prospect")))
     .returning({ name: clients.name });
   if (!row) return fail("That company is already a client or no longer exists.");
-  await audit({ actorId: user.id, action: "prospect.promote", entityType: "client", entityId: clientId, summary: `made ${row.name} a client` });
+  await audit({ actorId: user.id, action: "prospect.promote", entityType: "client", entityId: clientId, summary: `made ${row.name} a client`, changes: { lifecycle: ["prospect", "client"] } });
   refresh();
   return { ok: `${row.name} is now a client.` };
 }
@@ -885,14 +902,15 @@ export async function addCustomFieldAction(_prev: FormState, formData: FormData)
     .safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { entity, label, type } = parsed.data;
-  const options = type === "select" ? parseOptions(parsed.data.options) : [];
-  if (type === "select" && options.length < 2) return fail("A choice list needs at least two choices, separated by commas.");
+  const options = hasChoices(type) ? parseOptions(parsed.data.options) : [];
+  if (hasChoices(type) && options.length < 2) return fail("A list of choices needs at least two, separated by commas.");
+  if (type === "file" && !FILE_FIELD_ENTITIES.includes(entity)) return fail(`${CUSTOM_FIELD_ENTITY_LABEL[entity]} have no attachments, so a file field has nothing to point at.`);
   const existing = await db
     .select({ label: customFields.label })
     .from(customFields)
     .where(and(eq(customFields.entity, entity), isNull(customFields.archivedAt)));
   if (existing.some((f) => f.label.toLowerCase() === label.toLowerCase())) return fail(`There is already a field called ${label}.`);
-  if (existing.length >= 30) return fail("That is the limit of 30 custom fields. Archive one you no longer use.");
+  if (existing.length >= MAX_CUSTOM_FIELDS) return fail(`That is the limit of ${MAX_CUSTOM_FIELDS} custom fields on ${CUSTOM_FIELD_ENTITY_LABEL[entity].toLowerCase()}. Archive one you no longer use.`);
   const [row] = await db
     .insert(customFields)
     .values({ entity, label, type, options, position: existing.length })
@@ -908,8 +926,8 @@ export async function updateCustomFieldAction(_prev: FormState, formData: FormDa
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const [field] = await db.select().from(customFields).where(eq(customFields.id, parsed.data.id)).limit(1);
   if (!field) return fail("That field no longer exists.");
-  const options = field.type === "select" ? parseOptions(parsed.data.options) : [];
-  if (field.type === "select" && options.length < 2) return fail("A choice list needs at least two choices, separated by commas.");
+  const options = hasChoices(field.type) ? parseOptions(parsed.data.options) : [];
+  if (hasChoices(field.type) && options.length < 2) return fail("A list of choices needs at least two, separated by commas.");
   await db.update(customFields).set({ label: parsed.data.label, options }).where(eq(customFields.id, field.id));
   await audit({ actorId: admin.id, action: "custom_field.update", entityType: "custom_field", entityId: field.id, summary: `updated the ${field.entity} field ${parsed.data.label}` });
   refresh();

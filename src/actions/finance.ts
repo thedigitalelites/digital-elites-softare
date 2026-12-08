@@ -19,7 +19,7 @@ import {
 } from "@/db/schema";
 import { can } from "@/lib/access";
 import { activeUserIdsWhere } from "@/lib/role-data";
-import { audit, notify } from "@/lib/audit";
+import { audit, emitEvent, notify } from "@/lib/audit";
 import { requireCan, requireStaff } from "@/lib/auth";
 import {
   computeTotals,
@@ -213,7 +213,7 @@ export async function issueInvoiceAction(invoiceId: string): Promise<FormState> 
     await tx.update(clients).set({ lifecycle: "client" }).where(and(eq(clients.id, invoice.clientId), eq(clients.lifecycle, "prospect")));
     const label = documentNumber(ws.prefix, ws.n);
     await audit(
-      { actorId: user.id, action: "invoice.issue", entityType: "invoice", entityId: invoiceId, summary: `issued invoice ${label}`, meta: { total: invoice.total } },
+      { actorId: user.id, action: "invoice.issue", entityType: "invoice", entityId: invoiceId, summary: `issued invoice ${label}`, meta: { total: invoice.total }, changes: { status: ["draft", "sent"] } },
       tx,
     );
     return { label };
@@ -255,6 +255,17 @@ export async function recordPaymentAction(_prev: FormState, formData: FormData):
         entityType: "payment",
         entityId: invoiceId,
         summary: `recorded a payment of ${formatMoney(amount, ws.currency)} on invoice ${documentNumber(ws.invoicePrefix, invoice.number ?? 0)}`,
+        data: { amount, paid_on: paidOn, method, reference },
+      },
+      tx,
+    );
+    await emitEvent(
+      {
+        type: "invoice.updated",
+        entityType: "invoice",
+        entityId: invoiceId,
+        actorId: user.id,
+        payload: { summary: paidInFull ? "paid in full" : "part paid", changes: paidInFull ? { status: ["sent", "paid"] } : { amount_paid: [invoice.amountPaid, invoice.amountPaid + amount] } },
       },
       tx,
     );
@@ -312,7 +323,7 @@ export async function voidInvoiceAction(invoiceId: string): Promise<FormState> {
     if (invoice.amountPaid > 0) return "Remove the payments recorded on this invoice before voiding it.";
     await tx.update(invoices).set({ status: "void", voidedAt: new Date(), updatedAt: new Date() }).where(eq(invoices.id, invoiceId));
     await tx.update(timeEntries).set({ invoiceId: null }).where(eq(timeEntries.invoiceId, invoiceId));
-    await audit({ actorId: user.id, action: "invoice.void", entityType: "invoice", entityId: invoiceId, summary: "voided an invoice", meta: { number: invoice.number } }, tx);
+    await audit({ actorId: user.id, action: "invoice.void", entityType: "invoice", entityId: invoiceId, summary: "voided an invoice", meta: { number: invoice.number }, changes: { status: [invoice.status, "void"] } }, tx);
     return null;
   });
   if (problem) return fail(problem);
@@ -530,7 +541,7 @@ export async function decideExpenseAction(_prev: FormState, formData: FormData):
     // Nobody signs off their own spending, except the owner, who has nobody above them.
     if (expense.userId === user.id && user.role !== "owner") return "Someone else has to decide your own expense.";
     await tx.update(expenses).set({ status: decision, decidedBy: user.id, decidedAt: new Date(), decisionNote: note }).where(eq(expenses.id, id));
-    await audit({ actorId: user.id, action: `expense.${decision}`, entityType: "expense", entityId: id, summary: `${decision} an expense of ${formatMoney(expense.amount, ws.currency)}` }, tx);
+    await audit({ actorId: user.id, action: `expense.${decision}`, entityType: "expense", entityId: id, summary: `${decision} an expense of ${formatMoney(expense.amount, ws.currency)}`, changes: { status: ["submitted", decision] } }, tx);
     await notify(
       { userIds: [expense.userId], actorId: user.id, event: "approval_decided", module: "finance", title: `Your expense of ${formatMoney(expense.amount, ws.currency)} was ${decision}`, link: "/expenses" },
       tx,

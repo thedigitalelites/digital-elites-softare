@@ -32,6 +32,7 @@ import { isUuid } from "@/lib/urls";
 import { getToday, getWorkspace } from "@/lib/workspace";
 import { listRoles } from "@/lib/role-data";
 import { Attachments, DriveLink } from "@/components/attachments";
+import { CustomFieldsCard } from "@/components/custom-fields-card";
 import { EmailHistory } from "@/components/email-history";
 
 export const metadata: Metadata = { title: "Client" };
@@ -378,6 +379,10 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
         <Attachments user={user} entity="client" entityId={client.id} />
         <DriveLink kind="client" id={client.id} url={client.driveUrl} canEdit={can(user, "clients", "edit")} />
       </section>
+
+      <div className="mb-10 max-w-3xl empty:hidden">
+        <CustomFieldsCard user={user} entity="client" recordId={client.id} canEdit={client.archivedAt === null} />
+      </div>
 
       <section className="mb-10" aria-labelledby="client-details">
         <h2 id="client-details" className="section-title mb-3">

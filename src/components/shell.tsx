@@ -15,19 +15,24 @@ import {
   Inbox,
   Kanban,
   Landmark,
+  LayoutTemplate,
   ListTodo,
   Mail,
+  Plug,
   ReceiptText,
   ScrollText,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
   Square,
+  TextCursorInput,
   TreePalm,
   UserCog,
   UserPlus,
   Users,
   Wallet,
+  Webhook,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -56,6 +61,8 @@ export type NavAccess = {
   financeReports: boolean;
   settings: boolean;
   audit: boolean;
+  /** Settings viewers, and module leads, who may switch their module's ready-made automations. */
+  automations: boolean;
 };
 
 const HOME: NavItem = { href: "/", label: "Home", icon: House, exact: true };
@@ -92,6 +99,14 @@ const SETTINGS_PAGES: NavItem[] = [
   { href: "/admin/email", label: "Email", icon: Mail },
   { href: "/admin/system", label: "Files and backups", icon: HardDrive },
 ];
+const AUTOMATIONS: NavItem = { href: "/admin/automations", label: "Automations", icon: Workflow };
+/** Settings for the things automations are built from and connect to. */
+const AUTOMATION_PAGES: NavItem[] = [
+  { href: "/admin/templates", label: "Templates", icon: LayoutTemplate },
+  { href: "/admin/custom-fields", label: "Custom fields", icon: TextCursorInput },
+  { href: "/admin/api", label: "API and webhooks", icon: Webhook },
+  { href: "/admin/integrations", label: "Integrations", icon: Plug },
+];
 const AUDIT: NavItem = { href: "/admin/audit", label: "Audit log", icon: ScrollText };
 const SETTINGS: NavItem = { href: "/admin/settings", label: "Settings", icon: Settings };
 
@@ -109,6 +124,7 @@ function sections(a: NavAccess) {
     people: PEOPLE,
     sales: only([a.deals && PIPELINE, a.contacts && LEADS, sells && a.quotes && QUOTES, a.contacts && CONTACTS, sells && FOLLOW_UPS, a.deals && SALES_REPORTS]),
     finance: only([a.invoices && INVOICES, !sells && a.quotes && QUOTES, a.financeReports && FINANCE_REPORTS]),
+    automation: only([a.automations && AUTOMATIONS, ...(a.settings ? AUTOMATION_PAGES : [])]),
     admin: only([...(a.settings ? SETTINGS_PAGES : []), a.audit && AUDIT, a.settings && SETTINGS]),
   };
 }
@@ -209,6 +225,16 @@ export function SideNav({
           </div>
         </div>
       ) : null}
+      {nav.automation.length > 0 ? (
+        <div>
+          <p className="mb-1 px-2.5 text-[0.86rem] font-semibold text-muted">Automation</p>
+          <div className="flex flex-col gap-0.5">
+            {nav.automation.map((item) => (
+              <NavLink key={item.href} item={item} active={isActive(item)} />
+            ))}
+          </div>
+        </div>
+      ) : null}
       {nav.admin.length > 0 ? (
         <div>
           <p className="mb-1 px-2.5 text-[0.86rem] font-semibold text-muted">Admin</p>
@@ -227,7 +253,7 @@ export function SideNav({
 export function MobileNav({ access }: { access: NavAccess }) {
   const pathname = usePathname();
   const nav = sections(access);
-  const items = [...nav.main, ...nav.people, ...nav.sales, ...nav.finance, ...nav.admin];
+  const items = [...nav.main, ...nav.people, ...nav.sales, ...nav.finance, ...nav.automation, ...nav.admin];
   return (
     <nav aria-label="Main" className="flex gap-1 overflow-x-auto border-b border-line px-3 py-2 md:hidden print:hidden">
       {items.map((item) => {

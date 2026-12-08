@@ -55,12 +55,18 @@ export async function listStagesWithCounts(user: SessionUser) {
 
 export type CustomFieldRow = CustomFieldDef & { entity: CustomFieldEntity; archivedAt: Date | null };
 
+/**
+ * Custom fields of Sales records. For forms, lists and exports (no
+ * `includeArchived`), money fields are left out for anyone who may not see
+ * deal values, and file fields are left out because they are set on the
+ * record's own page. Settings ask for everything.
+ */
 export async function listCustomFields(
   user: SessionUser,
   opts: { entity?: CustomFieldEntity; includeArchived?: boolean } = {},
 ): Promise<CustomFieldRow[]> {
   assertSales(user);
-  return db
+  const rows = await db
     .select({
       id: customFields.id,
       entity: customFields.entity,
@@ -77,6 +83,9 @@ export async function listCustomFields(
       ),
     )
     .orderBy(asc(customFields.entity), asc(customFields.position), asc(customFields.createdAt));
+  if (opts.includeArchived) return rows;
+  const money = seesMoney(user, "deals");
+  return rows.filter((row) => row.type !== "file" && (money || row.type !== "money"));
 }
 
 // Pickers --------------------------------------------------------------------

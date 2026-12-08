@@ -161,3 +161,14 @@ export function testEmail(brand: EmailBrand, input: { name: string; senderName: 
   });
   return { subject: `Test email from ${brand.name}`, ...body };
 }
+
+/** An email written by an admin, from an automation or a template. The first line of the body is not repeated as a greeting. */
+export function messageEmail(brand: EmailBrand, input: { subject: string; body: string }): RenderedEmail {
+  const subject = input.subject.replace(/\s+/g, " ").trim().slice(0, 200) || `A message from ${brand.name}`;
+  const paragraphs = input.body
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const body = layout(brand, { title: subject, preheader: paragraphs[0]?.slice(0, 120) ?? subject, paragraphs: paragraphs.length > 0 ? paragraphs : [subject] });
+  return { subject, ...body };
+}

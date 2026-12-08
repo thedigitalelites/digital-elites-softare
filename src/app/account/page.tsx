@@ -50,6 +50,17 @@ export default async function AccountPage() {
             </Link>
           </li>
           )}
+          {user.role === "client" ? null : (
+          <li className="flex items-center justify-between gap-3 py-2.5">
+            <span>
+              <span className="font-semibold text-ink">API tokens</span>
+              <span className="block text-[0.92rem] text-muted">Let a script or tool act as you, within what your role allows</span>
+            </span>
+            <Link href="/account/api-tokens" className="btn btn-secondary btn-sm">
+              Manage
+            </Link>
+          </li>
+          )}
         </ul>
       )}
       <h2 className="section-title mb-3">{user.mustChangePassword ? "Password" : "Change your password"}</h2>

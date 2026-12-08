@@ -64,7 +64,7 @@ export async function submitEnquiryAction(_prev: FormState, formData: FormData):
       .values({ name: input.name, email: input.email, phone: input.phone, companyName: input.company, message: input.message, source: WEB_FORM_SOURCE })
       .returning({ id: leads.id });
     await audit(
-      { actorId: null, action: "lead.enquiry", entityType: "lead", entityId: lead.id, summary: `A website enquiry arrived from ${input.name}` },
+      { actorId: null, action: "lead.enquiry", entityType: "lead", entityId: lead.id, summary: `A website enquiry arrived from ${input.name}`, via: "Website enquiry form", data: { name: input.name, email: input.email, phone: input.phone, company: input.company, message: input.message } },
       tx,
     );
     const team = await activeUserIdsWhere((role) => can(role, "contacts"), tx);

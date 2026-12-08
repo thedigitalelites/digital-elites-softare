@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { LogoutButton } from "@/components/auth-forms";
 import { MobileNav, SideNav, TimerWidget, type NavAccess } from "@/components/shell";
+import { canSeeAutomations } from "@/lib/automation/access";
 import { Avatar, Wordmark } from "@/components/ui";
 import { can } from "@/lib/access";
 import { requireStaff, type SessionUser } from "@/lib/auth";
@@ -38,6 +39,7 @@ function navAccess(user: SessionUser): NavAccess {
     financeReports: can(user, "finance_reports"),
     settings: can(user, "settings"),
     audit: can(user, "audit"),
+    automations: canSeeAutomations(user),
   };
 }
 

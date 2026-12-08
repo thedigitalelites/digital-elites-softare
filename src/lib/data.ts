@@ -664,6 +664,8 @@ export async function listAudit(user: SessionUser, page: number) {
       summary: auditLog.summary,
       createdAt: auditLog.createdAt,
       actorName: users.name,
+      actorId: auditLog.actorId,
+      via: sql<string | null>`${auditLog.meta}->>'via'`,
     })
     .from(auditLog)
     .leftJoin(users, eq(auditLog.actorId, users.id))

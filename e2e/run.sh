@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the browser walkthroughs, each against a fresh database.
 #
-#   e2e/run.sh           build, then all six
+#   e2e/run.sh           build, then all seven
 #   e2e/run.sh 06        only the one whose name starts with 06
 #   E2E_SKIP_BUILD=1 e2e/run.sh
 #
@@ -34,6 +34,7 @@ run seed 03-sales.mjs
 run seed 04-finance.mjs
 run seed 05-employee.mjs
 run seed 06-go-live.mjs
+run seed 07-automations-api.mjs
 e2e/stop.sh
 echo
 [ "$failed" -eq 0 ] && echo "All walkthroughs passed." || echo "Some walkthrough checks failed."
