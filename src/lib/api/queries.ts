@@ -12,7 +12,8 @@ export async function customFor(user: SessionUser, entity: CustomFieldEntity): P
   const defs: CustomFieldDef[] = await db
     .select({ id: customFields.id, label: customFields.label, type: customFields.type, options: customFields.options })
     .from(customFields)
-    .where(and(eq(customFields.entity, entity), isNull(customFields.archivedAt)))
+    // Fields that belong to one project are left out: the API returns the fields every record of the kind has.
+    .where(and(eq(customFields.entity, entity), isNull(customFields.archivedAt), isNull(customFields.projectId)))
     .orderBy(asc(customFields.position));
   return { defs, seesMoney: seesMoney(user, CUSTOM_MONEY_AREA[entity]) };
 }

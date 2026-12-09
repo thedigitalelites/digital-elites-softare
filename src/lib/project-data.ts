@@ -9,6 +9,7 @@ import { db } from "@/db/client";
 import {
   automations,
   clients,
+  customFields,
   deals,
   folders,
   invoices,
@@ -17,6 +18,7 @@ import {
   projects,
   qaReviews,
   savedViews,
+  statuses,
   tags,
   taskChecklistItems,
   taskDependencies,
@@ -34,6 +36,7 @@ import { can } from "./access";
 import type { SessionUser } from "./auth";
 import { canSwitchAutomation } from "./automation/access";
 import { addDays } from "./format";
+import { percent, qaStats } from "./task-rules";
 import { buildWorkload, type LoadTask } from "./workload";
 import type { LinkType } from "./ops/task-extras";
 import { templateOptions } from "./template-data";
@@ -127,6 +130,62 @@ export async function getWorkload(user: SessionUser, weekStarts: string[]) {
     byTask.set(row.id, task);
   }
   return buildWorkload({ people, tasks: [...byTask.values()], weekStarts, leave, weekend: ws?.weekendDays ?? [0, 6] });
+}
+
+// QA ---------------------------------------------------------------------------
+
+/** Tasks waiting for a QA review, oldest first. Private projects the viewer is not on are left out. */
+export async function listQaQueue(user: SessionUser) {
+  return db
+    .select({
+      id: tasks.id,
+      number: tasks.number,
+      title: tasks.title,
+      projectId: projects.id,
+      projectKey: projects.key,
+      projectName: projects.name,
+      reviewerId: tasks.reviewerId,
+      reviewerName: users.name,
+      qaCycle: tasks.qaCycle,
+      dueDate: tasks.dueDate,
+      updatedAt: tasks.updatedAt,
+    })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .innerJoin(statuses, eq(tasks.statusId, statuses.id))
+    .leftJoin(users, eq(tasks.reviewerId, users.id))
+    .where(and(eq(statuses.qaStage, "ready"), eq(projects.qaRequired, true), isNull(tasks.archivedAt), isNull(tasks.parentId), isNull(projects.archivedAt), visibleProjectSql(user)))
+    .orderBy(asc(tasks.updatedAt))
+    .limit(300);
+}
+
+/** First-pass approval and rework per person, from the reviews since a date. */
+export async function getQaReport(user: SessionUser, since: string) {
+  const [rows, people] = await Promise.all([
+    db
+      .select({ taskId: qaReviews.taskId, cycle: qaReviews.cycle, result: qaReviews.result, assigneeIds: qaReviews.assigneeIds })
+      .from(qaReviews)
+      .innerJoin(tasks, eq(qaReviews.taskId, tasks.id))
+      .innerJoin(projects, eq(tasks.projectId, projects.id))
+      .where(and(sql`${qaReviews.createdAt} >= ${since}::date`, visibleProjectSql(user)))
+      .limit(20000),
+    db.select({ id: users.id, name: users.name }).from(users),
+  ]);
+  const stats = qaStats(rows);
+  const nameOf = new Map(people.map((p) => [p.id, p.name]));
+  const perPerson = [...stats]
+    .map(([id, s]) => ({ id, name: nameOf.get(id) ?? "Someone who has left", ...s, firstPassRate: percent(s.firstPass, s.reviewed) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const firsts = new Map<string, string>();
+  for (const row of rows) if (row.cycle === 1) firsts.set(row.taskId, row.result);
+  const reviewedTasks = new Set(rows.map((r) => r.taskId)).size;
+  return {
+    perPerson,
+    reviews: rows.length,
+    reviewedTasks,
+    firstPassRate: percent([...firsts.values()].filter((r) => r === "approved").length, firsts.size),
+    reworkRounds: rows.filter((r) => r.result === "changes_needed").length,
+  };
 }
 
 // Types, tags and views ---------------------------------------------------------
@@ -243,6 +302,15 @@ export async function linkChoices(user: SessionUser) {
       : null,
   ]);
   return { ...(dealRows ? { deal: dealRows } : {}), ...(clientRows ? { client: clientRows } : {}), ...(invoiceRows ? { invoice: invoiceRows } : {}) };
+}
+
+/** The task fields that belong to this project alone. */
+export async function listProjectFields(projectId: string) {
+  return db
+    .select({ id: customFields.id, label: customFields.label, type: customFields.type })
+    .from(customFields)
+    .where(and(eq(customFields.entity, "task"), eq(customFields.projectId, projectId), isNull(customFields.archivedAt)))
+    .orderBy(asc(customFields.position), asc(customFields.createdAt));
 }
 
 /** Archived top-level tasks of a project, newest first, for the restore list. */

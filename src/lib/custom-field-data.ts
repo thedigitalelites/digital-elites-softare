@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, isNull, ne } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, or } from "drizzle-orm";
 import { db } from "@/db/client";
 import { clients, contacts, customFields, deals, employees, leads, projects, tasks, users, type CustomFieldEntity, type CustomValues } from "@/db/schema";
 import type { SessionUser } from "./auth";
@@ -25,12 +25,18 @@ export async function allFieldDefs(opts: { includeArchived?: boolean } = {}) {
  * left out for anyone who may not see money there, so they are never rendered,
  * never validated from a form, and never returned.
  */
-export async function fieldDefsFor(user: SessionUser, entity: CustomFieldEntity): Promise<CustomFieldDef[]> {
+export async function fieldDefsFor(user: SessionUser, entity: CustomFieldEntity, recordId?: string): Promise<CustomFieldDef[]> {
   if (!canUseCustom(user, entity)) return [];
+  // A task also has the fields of its own project; a field of another project never applies.
+  let scope = isNull(customFields.projectId);
+  if (entity === "task" && recordId) {
+    const [task] = await db.select({ projectId: tasks.projectId }).from(tasks).where(eq(tasks.id, recordId)).limit(1);
+    if (task) scope = or(isNull(customFields.projectId), eq(customFields.projectId, task.projectId))!;
+  }
   const rows = await db
     .select({ id: customFields.id, label: customFields.label, type: customFields.type, options: customFields.options })
     .from(customFields)
-    .where(and(eq(customFields.entity, entity), isNull(customFields.archivedAt)))
+    .where(and(eq(customFields.entity, entity), isNull(customFields.archivedAt), scope))
     .orderBy(asc(customFields.position), asc(customFields.createdAt));
   return visibleDefs(rows, seesMoney(user, CUSTOM_MONEY_AREA[entity]));
 }

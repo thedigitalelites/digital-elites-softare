@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { setProjectMembersAction, setProjectPlaceAction } from "@/actions/project-extras";
+import { addProjectFieldAction, createFolderAction, createTaskTypeAction, setProjectMembersAction, setProjectPlaceAction, setTaskTypeQaAction } from "@/actions/project-extras";
 import { setProjectQaAction } from "@/actions/task-extras";
-import { ResultButton, useServerAction } from "./forms";
+import { ActionForm, ResultButton, useServerAction } from "./forms";
 
 type Person = { id: string; name: string };
 
@@ -111,5 +111,117 @@ export function MembersPicker({ projectId, staff, members }: { projectId: string
         ) : null}
       </div>
     </form>
+  );
+}
+
+/** Adds a field that only this project's tasks have. */
+export function ProjectFieldForm({ projectId }: { projectId: string }) {
+  return (
+    <ActionForm action={addProjectFieldAction} submitLabel="Add field" pendingLabel="Adding…" className="flex flex-wrap items-end gap-3" resetOnSuccess>
+      <input type="hidden" name="projectId" value={projectId} />
+      <label className="block">
+        <span className="label">Field name</span>
+        <input name="label" required maxLength={80} className="input w-56" placeholder="Target keyword" />
+      </label>
+      <label className="block">
+        <span className="label">Kind</span>
+        <select name="type" className="select w-40" defaultValue="text">
+          <option value="text">Text</option>
+          <option value="number">Number</option>
+          <option value="date">Date</option>
+          <option value="checkbox">Tick box</option>
+          <option value="url">Link</option>
+        </select>
+      </label>
+    </ActionForm>
+  );
+}
+
+/** One kind of task: who reviews it and which QA checklist the reviewer works through. */
+export function TaskTypeRow({
+  type,
+  staff,
+  checklists,
+}: {
+  type: { id: string; name: string; color: string; reviewerId: string | null; qaTemplateId: string | null };
+  staff: Person[];
+  checklists: { id: string; name: string }[];
+}) {
+  const [reviewerId, setReviewerId] = useState(type.reviewerId ?? "");
+  const [qaTemplateId, setQaTemplateId] = useState(type.qaTemplateId ?? "");
+  const { pending, result, run } = useServerAction();
+  const save = (next: { reviewerId: string; qaTemplateId: string }) => run(() => setTaskTypeQaAction(type.id, { reviewerId: next.reviewerId || null, qaTemplateId: next.qaTemplateId || null }));
+  return (
+    <tr data-task-type={type.name}>
+      <td className="font-semibold text-ink">
+        <span aria-hidden className="mr-2 inline-block size-2.5 rounded-full" style={{ background: type.color }} />
+        {type.name}
+      </td>
+      <td>
+        <select
+          aria-label={`Reviewer for ${type.name} tasks`}
+          className="select h-8"
+          value={reviewerId}
+          disabled={pending}
+          onChange={(e) => {
+            setReviewerId(e.target.value);
+            save({ reviewerId: e.target.value, qaTemplateId });
+          }}
+        >
+          <option value="">The project lead</option>
+          {staff.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </td>
+      <td>
+        <select
+          aria-label={`QA checklist for ${type.name} tasks`}
+          className="select h-8"
+          value={qaTemplateId}
+          disabled={pending}
+          onChange={(e) => {
+            setQaTemplateId(e.target.value);
+            save({ reviewerId, qaTemplateId: e.target.value });
+          }}
+        >
+          <option value="">No checklist</option>
+          {checklists.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        {result.error ? (
+          <span role="alert" className="ml-2 text-[0.9rem] text-danger">
+            {result.error}
+          </span>
+        ) : null}
+      </td>
+    </tr>
+  );
+}
+
+export function TaskTypeForm() {
+  return (
+    <ActionForm action={createTaskTypeAction} submitLabel="Add type" pendingLabel="Adding…" className="flex flex-wrap items-end gap-3" resetOnSuccess>
+      <label className="block">
+        <span className="label">New task type</span>
+        <input name="name" required maxLength={40} className="input w-56" placeholder="Reporting" />
+      </label>
+    </ActionForm>
+  );
+}
+
+export function FolderForm() {
+  return (
+    <ActionForm action={createFolderAction} submitLabel="Add folder" pendingLabel="Adding…" className="flex flex-wrap items-end gap-3" resetOnSuccess>
+      <label className="block">
+        <span className="label">New folder</span>
+        <input name="name" required maxLength={60} className="input w-56" placeholder="Partnerships" />
+      </label>
+    </ActionForm>
   );
 }

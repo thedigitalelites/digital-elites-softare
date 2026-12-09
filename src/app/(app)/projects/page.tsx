@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { deleteFolderAction } from "@/actions/project-extras";
+import { ConfirmButton } from "@/components/forms";
+import { FolderForm } from "@/components/project-extras";
 import { ProjectCreateForm } from "@/components/project-forms";
 import { DueDate, EmptyState, PageHeader, Progress, ProjectStatusPill } from "@/components/ui";
 import { requireCan } from "@/lib/auth";
@@ -24,6 +27,13 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
     listFolders(),
   ]);
 
+  // Folders in their own order, then the projects that are in none.
+  const groups = [
+    ...folders.map((f) => ({ id: f.id as string | null, name: f.name, projects: projects.filter((p) => p.folderId === f.id) })),
+    { id: null, name: "No folder", projects: projects.filter((p) => !p.folderId || !folders.some((f) => f.id === p.folderId)) },
+  ].filter((g) => g.projects.length > 0);
+  const canLead = can(user, "projects", "delete");
+
   return (
     <>
       <PageHeader title="Projects" description="Every project the team is running, with its progress and due date.">
@@ -37,6 +47,26 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
           <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Create a project</summary>
           <div className="max-w-2xl border-t border-line px-4 py-4">
             <ProjectCreateForm clients={clients.map((c) => ({ id: c.id, name: c.name }))} templates={projectTemplates} staff={staff} folders={folders} today={today} />
+          </div>
+        </details>
+      ) : null}
+
+      {canLead ? (
+        <details className="mb-6 rounded-xl border border-line-strong" data-folders>
+          <summary className="cursor-pointer px-4 py-3 font-bold text-ink">Folders</summary>
+          <div className="max-w-2xl border-t border-line px-4 py-4">
+            <p className="hint mb-3">Folders group projects, for example Client Delivery, Internal, Marketing and Sales. A project&apos;s folder is set in its settings.</p>
+            <ul className="mb-4 divide-y divide-line border-y border-line">
+              {folders.map((folder) => (
+                <li key={folder.id} className="flex items-center justify-between gap-3 py-2">
+                  <span className="font-semibold text-ink">
+                    {folder.name} <span className="tabular font-semibold text-muted">{projects.filter((p) => p.folderId === folder.id).length}</span>
+                  </span>
+                  <ConfirmButton action={deleteFolderAction.bind(null, folder.id)} label="Delete folder" confirmLabel="Delete; projects stay" className="btn btn-ghost btn-sm text-danger" />
+                </li>
+              ))}
+            </ul>
+            <FolderForm />
           </div>
         </details>
       ) : null}
@@ -57,8 +87,16 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                 <th>Due</th>
               </tr>
             </thead>
-            <tbody>
-              {projects.map((p) => (
+            {groups.map((group) => (
+            <tbody key={group.id ?? "none"} data-folder={group.name}>
+              {folders.length > 0 ? (
+                <tr>
+                  <th colSpan={5} scope="colgroup" className="bg-canvas py-1.5 text-left font-bold text-ink">
+                    {group.name} <span className="tabular font-semibold text-muted">{group.projects.length}</span>
+                  </th>
+                </tr>
+              ) : null}
+              {group.projects.map((p) => (
                 <tr key={p.id}>
                   <td>
                     <Link href={`/projects/${p.id}`} className="font-bold text-ink hover:underline">
@@ -66,6 +104,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                     </Link>
                     <span className="tabular ml-2 text-[0.86rem] font-semibold text-muted">{p.key}</span>
                     {p.archivedAt ? <span className="chip ml-2">Archived</span> : null}
+                    {p.isPrivate ? <span className="chip ml-2">Private</span> : null}
                   </td>
                   <td>
                     {p.clientId ? (
@@ -88,6 +127,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                 </tr>
               ))}
             </tbody>
+            ))}
           </table>
         </div>
       )}

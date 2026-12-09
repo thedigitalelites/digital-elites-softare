@@ -35,6 +35,8 @@ export WORKER_POLL_MS=1000
 export WEBHOOK_ALLOW_PRIVATE_HOSTS=true
 export RESEND_API_URL="http://127.0.0.1:${E2E_STANDIN_PORT:-4311}"
 export API_RATE_LIMIT_PER_MINUTE=100
+# Milestone 7: the walkthrough plays ClickUp's API on this machine.
+export CLICKUP_API_URL="http://127.0.0.1:${E2E_CLICKUP_PORT:-4312}"
 # The signing secret the walkthrough uses for the email provider's webhook.
 export RESEND_WEBHOOK_SECRET="whsec_d2Fsa3Rocm91Z2gtd2ViaG9vay1zZWNyZXQtMDEyMzQ1Njc4OQ=="
 

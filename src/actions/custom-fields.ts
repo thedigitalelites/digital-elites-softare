@@ -35,7 +35,7 @@ export async function saveCustomValuesAction(entity: string, recordId: string, _
     if (row?.archivedAt) return fail("This project is archived. Restore it to make changes.");
   }
 
-  const defs = await fieldDefsFor(user, kind);
+  const defs = await fieldDefsFor(user, kind, recordId);
   if (defs.length === 0) return fail("There are no custom fields to save.");
   const people = defs.some((d) => d.type === "person") ? new Set((await peopleForFields()).map((p) => p.id)) : undefined;
   const files = defs.some((d) => d.type === "file") && isFileEntity(kind) ? new Set((await listFiles(user, kind, recordId)).map((f) => f.name)) : undefined;

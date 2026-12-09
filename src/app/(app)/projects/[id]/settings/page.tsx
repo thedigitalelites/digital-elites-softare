@@ -11,9 +11,10 @@ import { can } from "@/lib/access";
 import { requireCan } from "@/lib/auth";
 import { getProject, getProjectMeta, listClients, listStaff } from "@/lib/data";
 import { isUuid } from "@/lib/urls";
-import { MembersPicker, ProjectPlaceForm, QaToggle } from "@/components/project-extras";
+import { MembersPicker, ProjectFieldForm, ProjectPlaceForm, QaToggle } from "@/components/project-extras";
+import { removeProjectFieldAction } from "@/actions/project-extras";
 import { ArchiveTaskButton } from "@/components/task-extras";
-import { listArchivedTasks, listFolders, listProjectMembers } from "@/lib/project-data";
+import { listArchivedTasks, listFolders, listProjectFields, listProjectMembers } from "@/lib/project-data";
 
 export const metadata: Metadata = { title: "Project settings" };
 
@@ -23,7 +24,7 @@ export default async function ProjectSettingsPage({ params }: { params: Promise<
   if (!isUuid(id)) notFound();
   const project = await getProject(user, id);
   if (!project) notFound();
-  const [meta, clients, staff, taskTemplates, folders, members, archivedTasks] = await Promise.all([
+  const [meta, clients, staff, taskTemplates, folders, members, archivedTasks, projectFields] = await Promise.all([
     getProjectMeta(id),
     listClients(),
     listStaff(),
@@ -31,6 +32,7 @@ export default async function ProjectSettingsPage({ params }: { params: Promise<
     listFolders(),
     listProjectMembers(id),
     listArchivedTasks(id),
+    listProjectFields(id),
   ]);
 
   return (
@@ -92,6 +94,28 @@ export default async function ProjectSettingsPage({ params }: { params: Promise<
       <div className="mb-10 empty:hidden">
         <CustomFieldsCard user={user} entity="project" recordId={id} canEdit={project.archivedAt === null} />
       </div>
+
+      <section className="mb-10" aria-labelledby="task-fields-title" data-project-fields>
+        <h2 id="task-fields-title" className="section-title">
+          Task fields for this project
+        </h2>
+        <p className="hint mb-3">Extra fields that only this project&apos;s tasks have. Fields every task has are under Automation, Custom fields.</p>
+        {projectFields.length > 0 ? (
+          <ul className="mb-4 divide-y divide-line border-y border-line">
+            {projectFields.map((field) => (
+              <li key={field.id} className="flex items-center justify-between gap-3 py-2">
+                <span>
+                  <span className="font-semibold text-ink">{field.label}</span> <span className="text-muted">{field.type}</span>
+                </span>
+                {can(user, "projects", "delete") ? (
+                  <ConfirmButton action={removeProjectFieldAction.bind(null, field.id)} label="Remove" confirmLabel="Confirm remove" className="btn btn-ghost btn-sm text-danger" />
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {can(user, "projects", "delete") && project.archivedAt === null ? <ProjectFieldForm projectId={id} /> : null}
+      </section>
 
       {taskTemplates.length > 0 && can(user, "projects", "create") && project.archivedAt === null ? (
         <section className="mb-10" aria-labelledby="tft-title">

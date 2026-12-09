@@ -31,7 +31,7 @@ export async function CustomFieldsCard({
   canEdit?: boolean;
 }) {
   if (!canUseCustom(user, entity)) return null;
-  const defs = (await fieldDefsFor(user, entity)).filter((def) => !only || only.includes(def.type));
+  const defs = (await fieldDefsFor(user, entity, recordId)).filter((def) => !only || only.includes(def.type));
   if (defs.length === 0) return null;
   const values = await storedCustomValues(entity, recordId);
   if (values === null) return null;

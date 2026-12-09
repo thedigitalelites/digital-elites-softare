@@ -4,7 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db/client";
-import { folders, priorityEnum, projectMembers, projects, savedViews, taskAssignees, taskTypes, templates, users } from "@/db/schema";
+import { customFields, folders, priorityEnum, projectMembers, projects, savedViews, taskAssignees, taskTypes, templates, users } from "@/db/schema";
 import { can } from "@/lib/access";
 import { audit } from "@/lib/audit";
 import { requireCan } from "@/lib/auth";
@@ -270,4 +270,40 @@ export async function createTaskTypeAction(_prev: FormState, formData: FormData)
   }
   refresh();
   return { ok: "Type added." };
+}
+
+// Custom fields of one project ---------------------------------------------------
+
+const PROJECT_FIELD_TYPES = ["text", "number", "date", "checkbox", "url"] as const;
+
+/** A field that only this project's tasks have. */
+export async function addProjectFieldAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await requireCan("projects", "delete");
+  const values = formValues(formData);
+  const label = zName("Field name", 80).safeParse(values.label);
+  const type = z.enum(PROJECT_FIELD_TYPES).safeParse(values.type);
+  if (!idOk(values.projectId)) return fail(gone);
+  if (!label.success) return fail(firstIssue(label.error));
+  if (!type.success) return fail("Choose the kind of field.");
+  const [project] = await db.select({ name: projects.name }).from(projects).where(eq(projects.id, values.projectId)).limit(1);
+  if (!project) return fail(gone);
+  const existing = await db.select({ label: customFields.label }).from(customFields).where(and(eq(customFields.entity, "task"), eq(customFields.projectId, values.projectId)));
+  if (existing.some((f) => f.label.toLowerCase() === label.data.toLowerCase())) return fail("This project already has a field with that name.");
+  if (existing.length >= 30) return fail("A project holds up to 30 fields of its own.");
+  await db.insert(customFields).values({ entity: "task", label: label.data, type: type.data, projectId: values.projectId, position: existing.length });
+  await audit({ actorId: user.id, action: "project.update", entityType: "project", entityId: values.projectId, summary: `${project.name}: added the task field ${label.data}` });
+  refresh();
+  return { ok: "Field added. It shows on every task of this project." };
+}
+
+export async function removeProjectFieldAction(fieldId: string): Promise<FormState> {
+  const user = await requireCan("projects", "delete");
+  if (!idOk(fieldId)) return fail("That field no longer exists.");
+  const [field] = await db.select().from(customFields).where(eq(customFields.id, fieldId)).limit(1);
+  if (!field?.projectId) return fail("That field no longer exists.");
+  // Archived, not deleted: the values tasks already hold are kept.
+  await db.update(customFields).set({ archivedAt: new Date() }).where(eq(customFields.id, fieldId));
+  await audit({ actorId: user.id, action: "project.update", entityType: "project", entityId: field.projectId, summary: `removed the task field ${field.label}` });
+  refresh();
+  return { ok: "Field removed. Values already entered are kept in case it is added back." };
 }
