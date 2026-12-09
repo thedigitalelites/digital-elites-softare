@@ -270,8 +270,8 @@ A page saying "HTTP ERROR 502" at that address means the app was not up yet. Run
 The demo accounts are `owner@example.com` (Owner), `priya@example.com` (Admin), `tomas@example.com` (Sales
 rep), `aisha@example.com` (Delivery member) and `client@example.com` (the client portal). They share one
 password, made up when the codespace is set up and shown only in its terminal: run
-`bash .devcontainer/preview.sh status` to see it again. The owner and the admin are asked to set up two-factor
-sign-in first; the others go straight in.
+`bash .devcontainer/preview.sh status` to see it again. Two-factor sign-in is switched off in the preview
+(`TWO_FACTOR_REQUIRED=false`), so every account goes straight in; a real installation leaves it on.
 
 Things to know:
 

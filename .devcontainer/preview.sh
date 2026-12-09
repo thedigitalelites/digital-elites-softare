@@ -53,6 +53,9 @@ else
   export APP_URL="${APP_URL:-http://localhost:${PORT}}"
 fi
 export PORT NEXT_TELEMETRY_DISABLED=1
+# A preview holds made-up data, so nobody has to set up an authenticator app to
+# look around. Start it with TWO_FACTOR_REQUIRED=true to see the real behaviour.
+export TWO_FACTOR_REQUIRED="${TWO_FACTOR_REQUIRED:-false}"
 
 database_url() { grep -E '^DATABASE_URL=' .env | head -1 | cut -d= -f2-; }
 
@@ -105,6 +108,15 @@ wait_for_database() {
 has_users() {
   local url="${DATABASE_URL:-$(database_url)}"
   node -e 'const { Client } = require("pg"); const c = new Client({ connectionString: process.argv[1] }); c.connect().then(() => c.query("select 1 from users limit 1")).then((r) => c.end().then(() => process.exit(r.rowCount ? 0 : 1)), () => process.exit(1));' "$url" 2>/dev/null
+}
+
+# npm ci only when the lock file has changed since the last install here.
+install_packages() {
+  local now
+  now="$(sha256sum package-lock.json | cut -d' ' -f1)"
+  if [ -d node_modules ] && [ -f "$RUN_DIR/installed" ] && [ "$(cat "$RUN_DIR/installed")" = "$now" ]; then return 0; fi
+  npm ci
+  echo "$now" > "$RUN_DIR/installed"
 }
 
 build() {
@@ -173,7 +185,11 @@ status() {
   echo "    tomas@example.com    Sales rep"
   echo "    aisha@example.com    Delivery member"
   echo "    client@example.com   Client (the portal)"
-  echo "  The owner and the admin are asked to set up two-factor sign-in first; the others go straight in."
+  if [ "$TWO_FACTOR_REQUIRED" = false ]; then
+    echo "  Two-factor sign-in is switched off in this preview, so every account goes straight in."
+  else
+    echo "  The owner and the admin are asked to set up two-factor sign-in first; the others go straight in."
+  fi
   echo
   echo "  Emails are written to .mail/ and logs to $RUN_DIR/. Nightly backups are off."
   echo "  This copy is for looking around, not real data."
@@ -185,7 +201,7 @@ status() {
 
 case "${1:-status}" in
   setup)
-    npm ci
+    install_packages
     ensure_database
     wait_for_database
     npm run db:migrate
@@ -207,7 +223,7 @@ case "${1:-status}" in
     stop
     ;;
   update)
-    npm ci
+    install_packages
     ensure_database
     wait_for_database
     npm run db:migrate

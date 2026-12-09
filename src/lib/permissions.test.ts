@@ -10,6 +10,7 @@ import {
   describePermissionChanges,
   permissionsOf,
   requiresTwoFactor,
+  twoFactorEnforced,
   sanitizePermissions,
   seesMoney,
   summarizePermissions,
@@ -135,6 +136,20 @@ describe("two-factor requirement", () => {
 
   it("is optional for the others", () => {
     for (const key of ["sales_rep", "delivery_lead", "delivery_member", "freelancer", "client_admin", "client_member"]) expect(requiresTwoFactor(as(key)), key).toBe(false);
+  });
+
+  it("is in force unless the environment switches it off with exactly false", () => {
+    expect(twoFactorEnforced(undefined)).toBe(true);
+    expect(twoFactorEnforced("")).toBe(true);
+    expect(twoFactorEnforced("true")).toBe(true);
+    expect(twoFactorEnforced("0")).toBe(true);
+    expect(twoFactorEnforced("false")).toBe(false);
+    expect(twoFactorEnforced(" False ")).toBe(false);
+  });
+
+  it("is required of nobody when it is switched off, for a demo preview", () => {
+    for (const key of ["owner", "admin", "ops", "accountant"]) expect(requiresTwoFactor(as(key), false), key).toBe(false);
+    expect(requiresTwoFactor(as("owner"), true)).toBe(true);
   });
 
   it("becomes required when a custom role gains a Finance or People area", () => {

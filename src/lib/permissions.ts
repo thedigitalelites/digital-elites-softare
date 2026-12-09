@@ -161,11 +161,20 @@ export function clientCan(who: Grantee, area: "invoices"): boolean {
 }
 
 /**
+ * Whether the two-factor requirement is in force. It always is, unless the
+ * environment says TWO_FACTOR_REQUIRED=false: a switch for demo previews with
+ * made-up data, where nobody should need an authenticator app to look around.
+ * People can still turn two-factor on for themselves when it is off.
+ */
+export const twoFactorEnforced = (value: string | undefined = process.env.TWO_FACTOR_REQUIRED): boolean => value?.trim().toLowerCase() !== "false";
+
+/**
  * Two-factor sign-in is required for owners, admins, and anyone whose role
  * reaches Finance records (invoices, everyone's expenses, finance reports, pay)
  * or People records (employee records, pay, everyone's leave).
  */
-export function requiresTwoFactor(who: Grantee): boolean {
+export function requiresTwoFactor(who: Grantee, enforced: boolean = twoFactorEnforced()): boolean {
+  if (!enforced) return false;
   if (who.role === "owner" || who.role === "admin") return true;
   if (who.role === "client") return false;
   return (["invoices", "expenses", "finance_reports", "pay", "employees", "leave"] as const).some((area) => can(who, area, "view"));
