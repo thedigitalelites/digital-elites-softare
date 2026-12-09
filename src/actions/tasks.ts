@@ -16,7 +16,7 @@ import {
   type StatusCategory,
 } from "@/db/schema";
 import { audit, notify } from "@/lib/audit";
-import { requireStaff } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { fail, firstIssue, zId, zName, zText, type FormState } from "@/lib/forms";
 import { formatDate, formatMinutes, isIsoDate, parseDuration } from "@/lib/format";
 
@@ -78,7 +78,7 @@ const createSchema = z.object({
 });
 
 export async function createTaskAction(input: z.input<typeof createSchema>): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "create");
   const parsed = createSchema.safeParse(input);
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { projectId, title, parentId, dueDate } = parsed.data;
@@ -174,7 +174,7 @@ const patchSchema = z
 export type TaskPatch = z.input<typeof patchSchema>;
 
 export async function updateTaskAction(taskId: string, patch: TaskPatch): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   const parsed = patchSchema.safeParse(patch);
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const found = await loadTask(taskId);
@@ -261,7 +261,7 @@ export async function updateTaskAction(taskId: string, patch: TaskPatch): Promis
 
 /** Board drag and drop: a new status, a new place in the column, or both. */
 export async function moveTaskAction(taskId: string, statusId: string, position: number): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   if (!Number.isFinite(position) || Math.abs(position) > 1e12) return fail("That position is not valid.");
   const found = await loadTask(taskId);
   if (!found) return fail(GONE);
@@ -297,7 +297,7 @@ export async function moveTaskAction(taskId: string, statusId: string, position:
 
 /** Tick or untick a task: moves it to the project's first done or first not-started status. */
 export async function setTaskDoneAction(taskId: string, done: boolean): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   const found = await loadTask(taskId);
   if (!found) return fail(GONE);
   if (found.projectArchivedAt) return fail(ARCHIVED);
@@ -321,7 +321,7 @@ export async function setTaskDoneAction(taskId: string, done: boolean): Promise<
 }
 
 export async function setAssigneesAction(taskId: string, userIds: string[]): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   const parsed = z.array(zId).max(25).safeParse(userIds);
   if (!parsed.success) return fail("Those people could not be found.");
   const found = await loadTask(taskId);
@@ -366,7 +366,8 @@ export async function setAssigneesAction(taskId: string, userIds: string[]): Pro
       {
         userIds: newly,
         actorId: user.id,
-        kind: "assigned",
+        event: "assigned",
+        module: "projects",
         title: `${user.name} assigned you ${ref}: ${task.title}`,
         link: taskLink(task.projectId, task.id),
       },
@@ -379,7 +380,7 @@ export async function setAssigneesAction(taskId: string, userIds: string[]): Pro
 }
 
 export async function deleteTaskAction(taskId: string): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "delete");
   const found = await loadTask(taskId);
   if (!found) return fail(GONE);
   if (found.projectArchivedAt) return fail(ARCHIVED);
@@ -400,7 +401,7 @@ export async function deleteTaskAction(taskId: string): Promise<FormState> {
 // Comments -------------------------------------------------------------------
 
 export async function addCommentAction(taskId: string, body: string): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   const parsed = zText(5000).min(1, "Write a comment first.").safeParse(body);
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const found = await loadTask(taskId);
@@ -418,7 +419,8 @@ export async function addCommentAction(taskId: string, body: string): Promise<Fo
       {
         userIds: [...assignees.map((a) => a.userId), ...(task.createdBy ? [task.createdBy] : [])],
         actorId: user.id,
-        kind: "comment",
+        event: "comment",
+        module: "projects",
         title: `${user.name} commented on ${ref}: ${task.title}`,
         link: taskLink(task.projectId, task.id),
       },

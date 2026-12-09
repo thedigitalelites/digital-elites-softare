@@ -1,15 +1,25 @@
 "use client";
 
-import { createUserAction, resetPasswordAction, setUserRoleAction, updateWorkspaceAction } from "@/actions/admin";
-import { ActionForm, useServerAction } from "./forms";
+import { useState } from "react";
+import { inviteUserAction, resendInviteAction, resetTwoFactorAction, sendPasswordResetAction, setUserRoleAction, updateWorkspaceAction } from "@/actions/admin";
+import { ActionForm, ResultButton, useServerAction } from "./forms";
 
 type ClientOption = { id: string; name: string };
+export type RoleOption = { id: string; name: string; description: string };
 
-/** Adds a team member. `roles` lists what the signed-in admin is allowed to hand out. */
-export function TeamMemberForm({ roles }: { roles: ("admin" | "member")[] }) {
+/**
+ * Invites a team member by email. `roles` lists the team roles the signed-in
+ * person is allowed to hand out. The invitation link works for 72 hours.
+ */
+export function InviteForm({ roles, defaultRoleId }: { roles: RoleOption[]; defaultRoleId?: string }) {
+  const [roleId, setRoleId] = useState(defaultRoleId ?? roles[0]?.id ?? "");
+  const chosen = roles.find((r) => r.id === roleId);
+  const startRole = defaultRoleId ?? roles[0]?.id ?? "";
   return (
-    <ActionForm action={createUserAction} submitLabel="Add team member" className="space-y-4" resetOnSuccess>
-      <div className="grid gap-4 sm:grid-cols-2">
+    // The form clears itself after an invitation is sent; the chosen role goes back to the default with it.
+    <div onReset={() => setRoleId(startRole)}>
+    <ActionForm action={inviteUserAction} submitLabel="Send invitation" pendingLabel="Sending…" className="space-y-4" resetOnSuccess>
+      <div className="grid gap-4 sm:grid-cols-3">
         <div>
           <label className="label" htmlFor="tm-name">
             Name
@@ -26,39 +36,27 @@ export function TeamMemberForm({ roles }: { roles: ("admin" | "member")[] }) {
           <label className="label" htmlFor="tm-role">
             Role
           </label>
-          <select id="tm-role" name="role" className="select" defaultValue="member">
-            {roles.includes("member") ? <option value="member">Member: works on projects and tracks time</option> : null}
-            {roles.includes("admin") ? <option value="admin">Admin: also manages people and settings</option> : null}
+          <select id="tm-role" name="roleId" className="select" value={roleId} onChange={(e) => setRoleId(e.target.value)} aria-describedby="tm-role-hint">
+            {roles.map((role) => (
+              <option key={role.id} value={role.id}>
+                {role.name}
+              </option>
+            ))}
           </select>
         </div>
-        <div>
-          <label className="label" htmlFor="tm-password">
-            Temporary password
-          </label>
-          <input
-            id="tm-password"
-            name="password"
-            type="text"
-            required
-            minLength={10}
-            className="input"
-            autoComplete="off"
-            aria-describedby="tm-password-hint"
-          />
-        </div>
       </div>
-      <p id="tm-password-hint" className="hint -mt-2">
-        At least 10 characters. Pass it on privately; they choose their own password at first sign-in.
+      <p id="tm-role-hint" className="hint -mt-2">
+        {chosen?.description ? `${chosen.name}: ${chosen.description} ` : ""}They get an email with a link to choose their own password. The link works once, for 72 hours.
       </p>
     </ActionForm>
+    </div>
   );
 }
 
-/** Gives someone at a client a login to that client's portal. */
-export function PortalUserForm({ client }: { client: ClientOption }) {
+/** Invites someone at a client to that client's portal. */
+export function PortalUserForm({ client, roles }: { client: ClientOption; roles: RoleOption[] }) {
   return (
-    <ActionForm action={createUserAction} submitLabel="Add portal user" className="space-y-4" resetOnSuccess>
-      <input type="hidden" name="role" value="client" />
+    <ActionForm action={inviteUserAction} submitLabel="Send invitation" pendingLabel="Sending…" className="space-y-4" resetOnSuccess>
       <input type="hidden" name="clientId" value={client.id} />
       <div className="grid gap-4 sm:grid-cols-3">
         <div>
@@ -74,56 +72,69 @@ export function PortalUserForm({ client }: { client: ClientOption }) {
           <input id="pu-email" name="email" type="email" required className="input" autoComplete="off" />
         </div>
         <div>
-          <label className="label" htmlFor="pu-password">
-            Temporary password
+          <label className="label" htmlFor="pu-role">
+            Portal role
           </label>
-          <input id="pu-password" name="password" type="text" required minLength={10} className="input" autoComplete="off" />
+          <select id="pu-role" name="roleId" className="select" defaultValue={roles[0]?.id}>
+            {roles.map((role) => (
+              <option key={role.id} value={role.id}>
+                {role.name}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
       <p className="hint -mt-2">
-        They will see only the projects of {client.name} that are shared with the client portal.
+        They will see only the projects of {client.name} that are shared with the client portal. A Client admin also sees the
+        invoices issued to {client.name}. They get an email with a link to choose their password.
       </p>
     </ActionForm>
   );
 }
 
-export function ResetPasswordForm({ userId, name }: { userId: string; name: string }) {
-  return (
-    <ActionForm
-      action={resetPasswordAction}
-      submitLabel="Set temporary password"
-      submitClassName="btn btn-secondary btn-sm"
-      className="space-y-2"
-      resetOnSuccess
-    >
-      <input type="hidden" name="userId" value={userId} />
-      <label className="block">
-        <span className="label">New temporary password for {name}</span>
-        <input name="password" type="text" required minLength={10} className="input h-8" autoComplete="off" />
-      </label>
-    </ActionForm>
-  );
-}
-
-export function RoleSelect({ userId, role, name }: { userId: string; role: "admin" | "member"; name: string }) {
+/** Changes someone's role as soon as another one is chosen. */
+export function RoleSelect({ userId, roleId, name, roles }: { userId: string; roleId: string; name: string; roles: RoleOption[] }) {
   const { pending, result, run } = useServerAction();
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
       <select
         aria-label={`Role of ${name}`}
-        className="select h-8 w-auto"
-        key={role}
-        defaultValue={role}
+        className="select h-8 w-auto max-w-[13rem]"
+        key={roleId}
+        defaultValue={roleId}
         disabled={pending}
         onChange={(e) => run(() => setUserRoleAction(userId, e.target.value))}
       >
-        <option value="member">Member</option>
-        <option value="admin">Admin</option>
+        {roles.map((role) => (
+          <option key={role.id} value={role.id}>
+            {role.name}
+          </option>
+        ))}
       </select>
       {result.error ? (
         <span role="alert" className="text-[0.9rem] text-danger">
           {result.error}
         </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** The account actions for one person: a new invitation while it is not accepted, a reset link after, and a two-factor reset. */
+export function AccountActions({ userId, name, accepted, twoFactorOn }: { userId: string; name: string; accepted: boolean; twoFactorOn: boolean }) {
+  return (
+    <span className="flex flex-col items-start gap-2">
+      {accepted ? (
+        <ResultButton action={sendPasswordResetAction.bind(null, userId)} confirmLabel={`Confirm: sign ${name} out and email a link`}>
+          Send password reset link
+        </ResultButton>
+      ) : (
+        <ResultButton action={resendInviteAction.bind(null, userId)}>Send a new invitation</ResultButton>
+      )}
+      {twoFactorOn ? (
+        <ResultButton action={resetTwoFactorAction.bind(null, userId)} confirmLabel="Confirm: remove their two-factor set-up">
+          Reset two-factor
+        </ResultButton>
       ) : null}
     </span>
   );

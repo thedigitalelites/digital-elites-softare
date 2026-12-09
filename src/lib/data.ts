@@ -28,6 +28,7 @@ import {
   lists,
   notifications,
   projects,
+  roles,
   statuses,
   taskAssignees,
   tasks,
@@ -35,7 +36,7 @@ import {
   users,
   type Priority,
 } from "@/db/schema";
-import { canViewProject, isAdmin, isStaff } from "./access";
+import { can, canViewProject, isStaff, seesMoney, seesProspects } from "./access";
 import type { SessionUser } from "./auth";
 import { addDays, escapeLike } from "./format";
 
@@ -62,19 +63,33 @@ export async function listUsers() {
       email: users.email,
       role: users.role,
       isActive: users.isActive,
+      roleId: users.roleId,
+      roleName: roles.name,
+      roleKey: roles.key,
+      twoFactorOn: sql<boolean>`${users.totpEnabledAt} is not null`,
+      passwordSetAt: users.passwordSetAt,
+      costRate: users.costRate,
       clientId: users.clientId,
       clientName: clients.name,
       lastLoginAt: users.lastLoginAt,
       mustChangePassword: users.mustChangePassword,
     })
     .from(users)
+    .innerJoin(roles, eq(users.roleId, roles.id))
     .leftJoin(clients, eq(users.clientId, clients.id))
     .orderBy(asc(users.name));
 }
 
 // Clients --------------------------------------------------------------------
 
-export async function listClients(opts: { includeArchived?: boolean } = {}) {
+/**
+ * Clients by default. Prospects (companies still in the sales pipeline) are
+ * returned only when asked for, and pages ask only for people with Sales access.
+ */
+export async function listClients(
+  opts: { includeArchived?: boolean; lifecycle?: "client" | "prospect" | "all" } = {},
+) {
+  const lifecycle = opts.lifecycle ?? "client";
   const projectCounts = db
     .select({ clientId: projects.clientId, n: count.as("n") })
     .from(projects)
@@ -87,12 +102,18 @@ export async function listClients(opts: { includeArchived?: boolean } = {}) {
       name: clients.name,
       contactName: clients.contactName,
       contactEmail: clients.contactEmail,
+      lifecycle: clients.lifecycle,
       archivedAt: clients.archivedAt,
       projectCount: sql<number>`coalesce(${projectCounts.n}, 0)`,
     })
     .from(clients)
     .leftJoin(projectCounts, eq(projectCounts.clientId, clients.id))
-    .where(opts.includeArchived ? undefined : isNull(clients.archivedAt))
+    .where(
+      and(
+        opts.includeArchived ? undefined : isNull(clients.archivedAt),
+        lifecycle === "all" ? undefined : eq(clients.lifecycle, lifecycle),
+      ),
+    )
     .orderBy(asc(clients.name));
 }
 
@@ -106,8 +127,13 @@ export async function getClient(id: string) {
       email: users.email,
       isActive: users.isActive,
       lastLoginAt: users.lastLoginAt,
+      roleId: users.roleId,
+      roleName: roles.name,
+      passwordSetAt: users.passwordSetAt,
+      twoFactorOn: sql<boolean>`${users.totpEnabledAt} is not null`,
     })
     .from(users)
+    .innerJoin(roles, eq(users.roleId, roles.id))
     .where(and(eq(users.clientId, id), eq(users.role, "client")))
     .orderBy(asc(users.name));
   return { client, portalUsers };
@@ -169,7 +195,10 @@ export async function getProject(user: SessionUser, id: string) {
     .where(eq(projects.id, id))
     .limit(1);
   if (!row || !canViewProject(user, row.project)) return null;
-  return { ...row.project, clientName: row.clientName };
+  // The agreed fee and the billing rate are money on the client's record: they are
+  // returned only to roles that may see money there, and blanked for everyone else.
+  const money = seesMoney(user, "clients");
+  return { ...row.project, contractValue: money ? row.project.contractValue : null, hourlyRate: money ? row.project.hourlyRate : null, clientName: row.clientName };
 }
 
 export type StatusRow = typeof statuses.$inferSelect;
@@ -512,7 +541,8 @@ export async function listRecentActivity(limit = 12) {
     })
     .from(auditLog)
     .leftJoin(users, eq(auditLog.actorId, users.id))
-    .where(inArray(auditLog.entityType, ["task", "project", "client"]))
+    // Prospect entries belong to Sales and stay off the shared home page.
+    .where(and(inArray(auditLog.entityType, ["task", "project", "client"]), sql`${auditLog.action} not like 'prospect.%'`))
     .orderBy(desc(auditLog.createdAt))
     .limit(limit);
 }
@@ -559,20 +589,40 @@ export async function searchAll(user: SessionUser, query: string) {
     db
       .select({ id: clients.id, name: clients.name })
       .from(clients)
-      .where(and(isNull(clients.archivedAt), ilike(clients.name, pattern)))
+      .where(
+        and(
+          isNull(clients.archivedAt),
+          ilike(clients.name, pattern),
+          seesProspects(user) ? undefined : eq(clients.lifecycle, "client"),
+        ),
+      )
       .orderBy(asc(clients.name))
       .limit(10),
   ]);
-  return { tasks: taskRows, projects: projectRows, clients: clientRows };
+  // Each kind of result is returned only when the person's role opens that area.
+  const seesProjects = can(user, "projects");
+  return { tasks: seesProjects ? taskRows : [], projects: seesProjects ? projectRows : [], clients: can(user, "clients") ? clientRows : [] };
 }
 
 // Notifications --------------------------------------------------------------
 
-export async function listNotifications(userId: string) {
+/** Unread counts per module, for the filter tabs. */
+export async function countUnreadByModule(userId: string): Promise<Record<string, number>> {
+  const rows = await db
+    .select({ module: notifications.module, n: count })
+    .from(notifications)
+    .where(and(eq(notifications.userId, userId), eq(notifications.inApp, true), isNull(notifications.readAt)))
+    .groupBy(notifications.module);
+  return Object.fromEntries(rows.map((r) => [r.module, r.n]));
+}
+
+/** The person's notification centre. In-app can be switched off per event; those rows only drive email or push. */
+export async function listNotifications(userId: string, filter: { module?: string; unreadOnly?: boolean } = {}) {
   return db
     .select({
       id: notifications.id,
       kind: notifications.kind,
+      module: notifications.module,
       title: notifications.title,
       link: notifications.link,
       readAt: notifications.readAt,
@@ -581,7 +631,14 @@ export async function listNotifications(userId: string) {
     })
     .from(notifications)
     .leftJoin(users, eq(notifications.actorId, users.id))
-    .where(eq(notifications.userId, userId))
+    .where(
+      and(
+        eq(notifications.userId, userId),
+        eq(notifications.inApp, true),
+        filter.module ? eq(notifications.module, filter.module) : undefined,
+        filter.unreadOnly ? isNull(notifications.readAt) : undefined,
+      ),
+    )
     .orderBy(desc(notifications.createdAt))
     .limit(100);
 }
@@ -590,7 +647,7 @@ export async function countUnread(userId: string): Promise<number> {
   const [row] = await db
     .select({ n: count })
     .from(notifications)
-    .where(and(eq(notifications.userId, userId), isNull(notifications.readAt)));
+    .where(and(eq(notifications.userId, userId), eq(notifications.inApp, true), isNull(notifications.readAt)));
   return row?.n ?? 0;
 }
 
@@ -599,7 +656,7 @@ export async function countUnread(userId: string): Promise<number> {
 export const AUDIT_PAGE_SIZE = 50;
 
 export async function listAudit(user: SessionUser, page: number) {
-  if (!isAdmin(user.role)) return [];
+  if (!can(user, "audit")) return [];
   return db
     .select({
       id: auditLog.id,

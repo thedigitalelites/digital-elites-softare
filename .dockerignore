@@ -5,3 +5,7 @@ node_modules
 .env.*
 !.env.example
 npm-debug.log*
+e2e
+.files
+.backups
+.mail

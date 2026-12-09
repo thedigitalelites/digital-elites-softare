@@ -1,0 +1,17 @@
+# Weekly check for dependencies with known security problems. GitHub opens a
+# pull request for each update; security alerts also need "Dependabot alerts"
+# switched on under the repository's Settings, Code security.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
