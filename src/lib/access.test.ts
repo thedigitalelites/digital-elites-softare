@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { assignableRoles, canEditTimeEntry, canManageUser, canViewProject, isAdmin, isStaff, type Actor } from "./access";
+import {
+  assignableRoles,
+  canEditTimeEntry,
+  canManageUser,
+  canUseFinance,
+  canUseQuotes,
+  canUseSales,
+  canViewProject,
+  isAdmin,
+  isStaff,
+  type Actor,
+} from "./access";
 
 const owner: Actor = { id: "o", role: "owner", clientId: null };
 const admin: Actor = { id: "a", role: "admin", clientId: null };
@@ -66,5 +77,39 @@ describe("user management", () => {
     expect(canManageUser(admin, { id: "m", role: "member" })).toBe(true);
     expect(canManageUser(admin, { id: "c", role: "client" })).toBe(true);
     expect(canManageUser(member, { id: "c", role: "client" })).toBe(false);
+  });
+});
+
+describe("canUseSales", () => {
+  it("is always on for owners and admins", () => {
+    expect(canUseSales({ role: "owner" })).toBe(true);
+    expect(canUseSales({ role: "admin", salesAccess: false })).toBe(true);
+  });
+
+  it("is opt-in for members", () => {
+    expect(canUseSales({ role: "member" })).toBe(false);
+    expect(canUseSales({ role: "member", salesAccess: false })).toBe(false);
+    expect(canUseSales({ role: "member", salesAccess: true })).toBe(true);
+  });
+
+  it("is never on for client users, even if the flag is set", () => {
+    expect(canUseSales({ role: "client", salesAccess: true })).toBe(false);
+  });
+});
+
+describe("canUseFinance and canUseQuotes", () => {
+  it("gives owners and admins Finance, and members only when granted", () => {
+    expect(canUseFinance({ role: "owner" })).toBe(true);
+    expect(canUseFinance({ role: "admin" })).toBe(true);
+    expect(canUseFinance({ role: "member" })).toBe(false);
+    expect(canUseFinance({ role: "member", financeAccess: true })).toBe(true);
+    expect(canUseFinance({ role: "client", financeAccess: true })).toBe(false);
+  });
+
+  it("opens quotes to either Sales or Finance, and to nobody else", () => {
+    expect(canUseQuotes({ role: "member", salesAccess: true })).toBe(true);
+    expect(canUseQuotes({ role: "member", financeAccess: true })).toBe(true);
+    expect(canUseQuotes({ role: "member" })).toBe(false);
+    expect(canUseQuotes({ role: "client", salesAccess: true, financeAccess: true })).toBe(false);
   });
 });

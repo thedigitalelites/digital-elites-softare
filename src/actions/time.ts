@@ -139,6 +139,8 @@ export async function deleteTimeEntryAction(entryId: string): Promise<FormState>
   const [entry] = await db.select().from(timeEntries).where(eq(timeEntries.id, entryId)).limit(1);
   if (!entry) return fail("That entry no longer exists.");
   if (!canEditTimeEntry(user, entry)) return fail("You can only delete your own time.");
+  // Time on an invoice, even a draft one, is what the client is being charged for.
+  if (entry.invoiceId) return fail("This time is on an invoice, so it cannot be deleted. Void or delete the invoice first.");
   await db.delete(timeEntries).where(eq(timeEntries.id, entryId));
   await audit({
     actorId: user.id,

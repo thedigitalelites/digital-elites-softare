@@ -5,9 +5,12 @@ import { Suspense, type ReactNode } from "react";
 import { LogoutButton } from "@/components/auth-forms";
 import { MobileNav, SideNav, TimerWidget } from "@/components/shell";
 import { Avatar, Wordmark } from "@/components/ui";
-import { isAdmin } from "@/lib/access";
+import { canUseFinance, canUseSales, isAdmin } from "@/lib/access";
 import { requireStaff } from "@/lib/auth";
 import { countUnread, getRunningTimer } from "@/lib/data";
+import { countPendingExpenses } from "@/lib/finance-data";
+import { countLeaveToDecide } from "@/lib/people-data";
+import { countNewLeads } from "@/lib/sales-data";
 import { taskHref } from "@/lib/urls";
 import { getWorkspace } from "@/lib/workspace";
 
@@ -26,13 +29,28 @@ async function Brand() {
 
 async function Navigation() {
   const user = await requireStaff();
-  const unread = await countUnread(user.id);
-  return <SideNav admin={isAdmin(user.role)} unread={unread} />;
+  const [unread, newLeads, pendingExpenses, leaveToDecide] = await Promise.all([
+    countUnread(user.id),
+    countNewLeads(user),
+    countPendingExpenses(user),
+    countLeaveToDecide(user),
+  ]);
+  return (
+    <SideNav
+      admin={isAdmin(user.role)}
+      sales={canUseSales(user)}
+      finance={canUseFinance(user)}
+      unread={unread}
+      newLeads={newLeads}
+      pendingExpenses={pendingExpenses}
+      leaveToDecide={leaveToDecide}
+    />
+  );
 }
 
 async function MobileNavigation() {
   const user = await requireStaff();
-  return <MobileNav admin={isAdmin(user.role)} />;
+  return <MobileNav admin={isAdmin(user.role)} sales={canUseSales(user)} finance={canUseFinance(user)} />;
 }
 
 /** Right side of the top bar: running timer and the signed-in person. */
@@ -64,14 +82,14 @@ async function TopBarUser() {
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-30 flex h-12 items-center gap-3 bg-bar px-4 text-white">
+      <header className="sticky top-0 z-30 flex h-12 items-center gap-3 bg-bar px-4 text-white print:hidden">
         <Form action="/search" className="relative w-full max-w-md">
           <Search size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-white/60" aria-hidden />
           <input
             name="q"
             type="search"
-            aria-label="Search tasks, projects and clients"
-            placeholder="Search tasks, projects, clients"
+            aria-label="Search tasks, projects, clients and deals"
+            placeholder="Search tasks, projects, clients, deals"
             className="h-8 w-full rounded-lg border border-white/15 bg-white/10 pl-8 pr-3 text-white placeholder:text-white/55 focus:border-brand focus:outline-none"
           />
         </Form>
@@ -87,7 +105,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
       </Suspense>
 
       <div className="flex flex-1">
-        <aside className="sticky top-12 hidden h-[calc(100vh-3rem)] w-56 shrink-0 overflow-y-auto border-r border-line px-3 py-5 md:block">
+        <aside className="sticky top-12 hidden h-[calc(100vh-3rem)] w-56 shrink-0 overflow-y-auto border-r border-line px-3 py-5 md:block print:!hidden">
           <Link href="/" className="mb-6 flex h-10 items-center px-2.5" aria-label="Home">
             <Suspense fallback={<Wordmark name={appName} />}>
               <Brand />
@@ -97,7 +115,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
             <Navigation />
           </Suspense>
         </aside>
-        <main className="min-w-0 flex-1 px-5 py-6 lg:px-8">{children}</main>
+        <main className="min-w-0 flex-1 px-5 py-6 lg:px-8 print:p-0">{children}</main>
       </div>
     </div>
   );

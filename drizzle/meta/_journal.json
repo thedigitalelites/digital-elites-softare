@@ -8,6 +8,27 @@
       "when": 1796685220801,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796719868255,
+      "tag": "0001_sales",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796728810320,
+      "tag": "0002_finance",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796730987039,
+      "tag": "0003_people",
+      "breakpoints": true
     }
   ]
 }
