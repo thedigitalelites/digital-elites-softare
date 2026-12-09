@@ -255,7 +255,8 @@ These are in the specification and planned for later milestones:
 ## Preview it in GitHub Codespaces
 
 The quickest way to look around without installing anything. GitHub starts a private machine in the cloud,
-the set-up in `.devcontainer/` installs the suite there with demo data, and the suite opens in a new browser tab.
+the set-up in `.devcontainer/` installs the suite and PostgreSQL there with demo data, and the suite opens in a
+new browser tab.
 
 1. On the repository page choose **Code > Codespaces > Create codespace** on the branch you want to see, or open
    `https://codespaces.new/thedigitalelites/digital-elites-softare/tree/<branch>`.
@@ -263,16 +264,22 @@ the set-up in `.devcontainer/` installs the suite there with demo data, and the 
 3. The suite opens in a new tab. If the browser blocks the pop-up, open the **Ports** tab in the codespace and
    click the address next to port 3000. The terminal shows the same address and the demo sign-ins.
 
-All demo accounts use the password `demo-password-123`: `owner@example.com` (Owner), `priya@example.com`
-(Admin), `tomas@example.com` (Sales rep), `aisha@example.com` (Delivery member) and `client@example.com` (the
-client portal). The owner and the admin are asked to set up two-factor sign-in first; the others go straight in.
+A page saying "HTTP ERROR 502" at that address means the app was not up yet. Run
+`bash .devcontainer/preview.sh status` in the codespace's terminal; when it says "running and answering", reload.
+
+The demo accounts are `owner@example.com` (Owner), `priya@example.com` (Admin), `tomas@example.com` (Sales
+rep), `aisha@example.com` (Delivery member) and `client@example.com` (the client portal). They share one
+password, made up when the codespace is set up and shown only in its terminal: run
+`bash .devcontainer/preview.sh status` to see it again. The owner and the admin are asked to set up two-factor
+sign-in first; the others go straight in.
 
 Things to know:
 
 - The address works only while the codespace is running, and only for you, signed in to GitHub. GitHub stops an
   idle codespace after 30 minutes by default; opening it again starts the suite again with the same data.
-- To show it to someone else, right-click port 3000 in the **Ports** tab and change its visibility. Anyone with a
-  public address can sign in with the demo password, so change the passwords first or keep it private.
+- To show it to someone without a GitHub account, run `bash .devcontainer/preview.sh public` (and `private` to
+  undo it). Anyone with the address then reaches the sign-in page; they still need the demo password. If GitHub
+  refuses, the organization's Codespaces settings do not allow public ports.
 - After pulling newer code into the codespace, run `bash .devcontainer/preview.sh update`.
 - It is a preview, not a home for real data: emails are written to `.mail/` instead of being sent, files stay on
   the codespace's disk, and nightly backups are off. Delete the codespace when you are done; GitHub counts its
