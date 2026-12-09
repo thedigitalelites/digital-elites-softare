@@ -3,6 +3,8 @@ import Link from "next/link";
 import { setUserActiveAction } from "@/actions/admin";
 import { ResetPasswordForm, RoleSelect, TeamMemberForm } from "@/components/admin-forms";
 import { ActionButton, ConfirmButton } from "@/components/forms";
+import { CostRateForm, FinanceAccessSwitch } from "@/components/finance-forms";
+import { SalesAccessSwitch } from "@/components/sales-forms";
 import { Avatar, PageHeader } from "@/components/ui";
 import { assignableRoles, canManageUser } from "@/lib/access";
 import { requireAdmin } from "@/lib/auth";
@@ -23,15 +25,21 @@ export default async function TeamPage() {
 
   return (
     <div className="max-w-5xl">
-      <PageHeader title="Team" description="Who can sign in, what they can do, and when they last did." />
+      <PageHeader
+        title="Team"
+        description="Who can sign in, what they can do, and when they last did. Sales and Finance hold deal values, invoices and profit, so members see them only when you switch them on. Hourly cost is what an hour of someone's time costs the business; it is used for project profit and shown only here."
+      />
 
       <div className="mb-8 overflow-x-auto">
-        <table className="table min-w-[48rem]">
+        <table className="table min-w-[70rem]">
           <thead>
             <tr>
               <th>Name</th>
               <th>Email</th>
               <th>Role</th>
+              <th>Sales access</th>
+              <th>Finance access</th>
+              <th>Hourly cost</th>
               <th>Last signed in</th>
               <th>Account</th>
             </tr>
@@ -55,6 +63,35 @@ export default async function TeamPage() {
                     ) : (
                       ROLE_LABEL[u.role]
                     )}
+                  </td>
+                  <td>
+                    {u.role === "member" ? (
+                      manageable && u.isActive ? (
+                        <SalesAccessSwitch userId={u.id} name={u.name} allowed={u.salesAccess} />
+                      ) : u.salesAccess ? (
+                        "Yes"
+                      ) : (
+                        <span className="text-faint">No</span>
+                      )
+                    ) : (
+                      <span className="text-muted">Always</span>
+                    )}
+                  </td>
+                  <td>
+                    {u.role === "member" ? (
+                      manageable && u.isActive ? (
+                        <FinanceAccessSwitch userId={u.id} name={u.name} allowed={u.financeAccess} />
+                      ) : u.financeAccess ? (
+                        "Yes"
+                      ) : (
+                        <span className="text-faint">No</span>
+                      )
+                    ) : (
+                      <span className="text-muted">Always</span>
+                    )}
+                  </td>
+                  <td>
+                    <CostRateForm userId={u.id} name={u.name} rate={u.costRate} />
                   </td>
                   <td className="text-body">
                     {u.lastLoginAt ? formatDate(u.lastLoginAt.toISOString().slice(0, 10), today) : <span className="text-faint">Never</span>}

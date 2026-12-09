@@ -27,6 +27,8 @@
   --danger-soft: #fdeeec;
   --warn: #9a6400;
   --warn-soft: #fdf3d8;
+  --info: #1d5fb8;
+  --info-soft: #e7f1fb;
 }
 
 @theme inline {
@@ -49,6 +51,8 @@
   --color-danger-soft: var(--danger-soft);
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
   --font-sans: "Inter Tight Variable", "Inter Tight", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -327,5 +331,28 @@
     .btn {
       transition: none;
     }
+  }
+}
+
+/*
+ * Printing a quote or invoice. The page's navigation and controls carry the
+ * print:hidden utility; here the sheet loses its screen frame so it fills the
+ * paper, and colours are kept so the document looks as it does on screen.
+ */
+@media print {
+  @page {
+    margin: 16mm;
+  }
+  html,
+  body {
+    background: #fff;
+  }
+  .doc-sheet {
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 }

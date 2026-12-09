@@ -6,7 +6,7 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { db } from "@/db/client";
 import { sessions, users, type Role } from "@/db/schema";
-import { isAdmin, isStaff } from "./access";
+import { canUseFinance, canUseQuotes, canUseSales, isAdmin, isStaff } from "./access";
 
 export const SESSION_COOKIE = "tde_session";
 const SESSION_DAYS = 30;
@@ -17,6 +17,8 @@ export type SessionUser = {
   email: string;
   role: Role;
   clientId: string | null;
+  salesAccess: boolean;
+  financeAccess: boolean;
   mustChangePassword: boolean;
 };
 
@@ -71,6 +73,8 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
       email: users.email,
       role: users.role,
       clientId: users.clientId,
+      salesAccess: users.salesAccess,
+      financeAccess: users.financeAccess,
       mustChangePassword: users.mustChangePassword,
     })
     .from(sessions)
@@ -107,6 +111,30 @@ export async function requireStaff(): Promise<SessionUser> {
 export async function requireAdmin(): Promise<SessionUser> {
   const user = await requireStaff();
   if (!isAdmin(user.role)) notFound();
+  return user;
+}
+
+/**
+ * Someone allowed into the Sales module. Anyone else gets a 404, so deal
+ * values and prospects do not reveal themselves to the rest of the team.
+ */
+export async function requireSales(): Promise<SessionUser> {
+  const user = await requireStaff();
+  if (!canUseSales(user)) notFound();
+  return user;
+}
+
+/** Someone allowed into the Finance module. Anyone else gets a 404. */
+export async function requireFinance(): Promise<SessionUser> {
+  const user = await requireStaff();
+  if (!canUseFinance(user)) notFound();
+  return user;
+}
+
+/** Someone who can work with quotes: Sales or Finance access. */
+export async function requireQuotes(): Promise<SessionUser> {
+  const user = await requireStaff();
+  if (!canUseQuotes(user)) notFound();
   return user;
 }
 

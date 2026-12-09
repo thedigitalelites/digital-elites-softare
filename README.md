@@ -1,9 +1,9 @@
 # The Digital Elites business suite
 
-An own-branded workspace for running client work: projects and tasks today, with sales, finance and employee
-modules planned on the same foundation. Built with Next.js 16, TypeScript and PostgreSQL.
+An own-branded workspace for running an agency: sales, projects, time and finance today, with an employee
+module planned on the same foundation. Built with Next.js 16, TypeScript and PostgreSQL.
 
-This is milestone 1: the shared foundation and the Projects module.
+Three milestones are in: the shared foundation with the Projects module, the Sales module, and Finance.
 
 ## What works now
 
@@ -28,9 +28,43 @@ This is milestone 1: the shared foundation and the Projects module.
 - Time budget per project, with tracked time against it
 - My tasks, and a home page with the week at a glance
 
+**Sales**
+
+- Pipeline board with stages you define, each with a chance of winning; deal values and a weighted forecast
+- Leads inbox, with a public enquiry form (off until an admin turns it on) that turns submissions into leads
+- Contacts, and prospects kept apart from clients until a deal is won
+- Activities on deals, leads, contacts and companies: calls, emails, meetings, notes and to-dos, with a
+  follow-ups list of everything due
+- The handover: marking a deal won makes the prospect a client and opens the project, carrying the deal value
+  and a time budget
+- Reports: pipeline by stage, forecast by month, win rate, results by owner, lead sources, reasons deals were lost
+- CSV import for leads and contacts; CSV export for deals, leads and contacts
+- Custom fields on deals, contacts and leads
+- Sales access per person: owners and admins always have it, a member only when it is switched on for them on
+  the Team page. Without it the Sales pages, prospects, deal values and contract values do not exist for that person.
+
+**Finance**
+
+- Quotes with line items and tax. An accepted quote becomes a draft invoice with the same lines.
+- Invoices typed by hand or built from a project's unbilled tracked time, one line per task
+- An invoice gets its number when it is issued, so numbers run in order with no gaps. Issued invoices are
+  locked: they can be paid or voided, not edited.
+- Payments recorded by hand, including part payments; overdue and part-paid states are worked out for you
+- A print layout for quotes and invoices: "Print or save as PDF" gives a clean document
+- Expense claims from anyone on the team, approved or rejected by finance. Nobody but the owner can approve
+  their own.
+- Reports: who owes what by age, invoiced and received by month, profit by project (income less time cost
+  and approved expenses), expenses by category; CSV exports of invoices, payments and expenses for the accountant
+- Finance access per person, switched on from the Team page like Sales. Quotes are open to Sales or Finance;
+  turning a quote into an invoice needs Finance.
+- Business details, tax name and rate, payment terms, number prefixes and the invoice footer are set in
+  Admin > Finance settings.
+
 **Client portal**
 
 - Client users sign in to a separate portal and see only their own client's shared projects
+- Clients see the invoices issued to them, with what is still owed, and can print them. Drafts and void
+  invoices are never shown.
 - A project is private until someone turns on sharing; individual tasks can be hidden
 - The portal shows progress, task names, statuses and due dates. It never shows descriptions, comments, time
   or team members.
@@ -41,12 +75,18 @@ These are in the scope document and planned for later milestones:
 
 - Rule builder (automations), approvals, recurring tasks, task and project templates, dependencies
 - Gantt, timeline and workload views; custom dashboards
-- Email: invitations, notifications and password reset by email (an admin resets passwords for now)
+- Email: invitations, notifications and password reset by email (an admin resets passwords for now). New
+  leads and assignments arrive in the in-app inbox.
+- Sending quotes and invoices by email. For now, save the PDF and send it yourself, then mark it sent.
+- Recurring retainer invoices, vendor bills, online card payments and credit notes
+- One tax rate per document, added on top of the subtotal. Tax per line and tax-inclusive prices are not built.
+- More than one currency. Everything uses the workspace currency from Admin > Settings.
 - Private projects and per-project membership (every team member can see every project)
+- Deal-level permissions (everyone with Sales access can see and edit every deal)
 - Single sign-on and two-factor authentication
 - File attachments
 - ClickUp import
-- Sales, Finance and Employee modules
+- The Employee module
 
 ## Run it locally
 
@@ -60,6 +100,9 @@ npm run dev                   # http://localhost:3000
 ```
 
 Open the app and it takes you to the setup page, where you create the workspace and your owner account.
+
+After pulling a newer version, run `npm install` and `npm run db:migrate` again. Migrations only add to the
+database; existing data is kept.
 
 To look around with sample data instead, run this against an **empty** database before opening the app:
 
@@ -96,6 +139,18 @@ treat the first `docker compose up` as a test.
 - There is no Content-Security-Policy header yet. Add one at the proxy or in `next.config.ts` before exposing
   the app to the public internet.
 
+## The public enquiry form
+
+Sales can take enquiries straight from your website. Turn the form on in Admin > Sales settings, then link to
+`/enquiry` on the app's address from your site's contact page or buttons. Each submission becomes a lead and
+notifies everyone with Sales access.
+
+- It is the only page that works without signing in, and its address returns a not-found page while the form is off.
+- It accepts a name, email, phone, company and message, and nothing else.
+- A sender is limited to 3 submissions in 10 minutes, and the form to 60 an hour in total. Behind a reverse
+  proxy, make sure the proxy sets `X-Forwarded-For`, or every visitor counts as the same sender.
+- The app sends `X-Frame-Options: DENY`, so the form cannot be embedded in another site as a frame. Link to it instead.
+
 ## Branding
 
 The default palette is taken from thedigitalelites.com: green `#04EA86` on white with near-black text, set in
@@ -127,12 +182,18 @@ drizzle/              SQL migrations (generated, committed)
 scripts/              migrate and seed
 src/db/               schema and database client
 src/lib/access.ts     permission rules (pure, unit-tested)
-src/lib/auth.ts       sessions and the requireUser / requireStaff / requireAdmin guards
-src/lib/data.ts       every read query; applies the access rules itself
+src/lib/auth.ts       sessions and the requireUser / requireStaff / requireSales / requireAdmin guards
+src/lib/data.ts       read queries for projects, tasks, time and clients; applies the access rules itself
+src/lib/sales-data.ts read queries for Sales; every one refuses without Sales access
+src/lib/sales.ts, money.ts, csv.ts   Sales rules, money and CSV handling (pure, unit-tested)
+src/lib/finance-data.ts  read queries for Finance, quotes, expenses and the client's own invoices
+src/lib/finance.ts    document numbers, line and tax arithmetic, invoice states, ageing (pure, unit-tested)
 src/actions/          every write, as Server Actions; each one starts with a guard and ends with an audit entry
+src/actions/enquiry.ts  the one action that needs no sign-in: the public enquiry form
 src/components/       interface pieces; files marked "use client" run in the browser
-src/app/(app)/        the team's app
+src/app/(app)/        the team's app; Sales under (app)/sales, Finance under (app)/finance, quotes, expenses
 src/app/portal/       the client portal
+src/app/enquiry/      the public enquiry form
 src/app/login, setup, account
 ```
 
@@ -141,6 +202,10 @@ Conventions worth keeping as the suite grows:
 - Reads go through `src/lib/data.ts`, writes through `src/actions/`. Pages do not query the database directly.
 - Every action validates its input with Zod, checks the role, writes an audit entry, then calls `refresh()`.
 - Calendar dates are `YYYY-MM-DD` strings and "today" comes from the workspace time zone, never the server's.
+- Money is stored as whole minor units (cents) and only formatted for display, so sums never drift.
+  Quantities are stored in hundredths and tax rates in basis points for the same reason.
+- A document's totals are computed on the server from its lines and stored with it. The totals shown while
+  typing are a preview.
 - The app runs with Next.js Cache Components. Pages read the session behind a `loading.tsx` boundary, layouts
   keep their dynamic parts inside `<Suspense>`, and server components never read the clock before a database
   call. `AGENTS.md` points to the framework docs that explain why.
@@ -153,6 +218,12 @@ Conventions worth keeping as the suite grows:
 - Accounts lock for 15 minutes after 5 failed sign-ins, and the error is the same for unknown emails.
 - Client users are confined to `/portal`; every query for project data checks the client account and the
   sharing flags.
+- Sales data is behind its own guard on every page, query, action and export. To anyone without Sales access
+  those addresses answer "not found".
+- Finance data is guarded the same way. Client users can read only invoices issued to their own company.
+- Each person's hourly cost is visible on the Team page to admins only, and is left out of the audit log.
+- CSV exports neutralise cells that a spreadsheet would run as formulas, so an enquiry cannot plant one.
+- Imports accept CSV files up to 500 KB and 2,000 rows, and report every row they skip.
 - Response headers: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a strict referrer policy.
 
 `npm audit` reports four moderate advisories, all in the esbuild copy bundled with `drizzle-kit`. That tool

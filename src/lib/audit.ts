@@ -5,7 +5,23 @@ import { auditLog, notifications } from "@/db/schema";
 type AuditInput = {
   actorId: string | null;
   action: string;
-  entityType: "task" | "project" | "client" | "user" | "workspace" | "time_entry" | "session";
+  entityType:
+    | "task"
+    | "project"
+    | "client"
+    | "user"
+    | "workspace"
+    | "time_entry"
+    | "session"
+    | "deal"
+    | "lead"
+    | "contact"
+    | "pipeline_stage"
+    | "custom_field"
+    | "invoice"
+    | "quote"
+    | "payment"
+    | "expense";
   entityId: string;
   summary: string;
   meta?: Record<string, unknown>;
@@ -18,8 +34,9 @@ export async function audit(input: AuditInput, tx?: Tx): Promise<void> {
 
 type NotifyInput = {
   userIds: Iterable<string>;
-  actorId: string;
-  kind: "assigned" | "comment" | "status";
+  /** Null when nobody signed in caused it, such as a public enquiry. */
+  actorId: string | null;
+  kind: "assigned" | "comment" | "status" | "lead" | "deal" | "expense";
   title: string;
   link: string;
 };

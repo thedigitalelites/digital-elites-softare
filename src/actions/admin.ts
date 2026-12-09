@@ -10,11 +10,11 @@ import { assignableRoles, canManageUser } from "@/lib/access";
 import { audit } from "@/lib/audit";
 import { destroyAllSessions, requireAdmin, requireUser } from "@/lib/auth";
 import { isHexColor } from "@/lib/brand";
+import { parseMoney } from "@/lib/money";
+import { isUniqueViolation } from "@/lib/db-errors";
 import { fail, firstIssue, formValues, zEmail, zId, zName, zOptionalId, type FormState } from "@/lib/forms";
 import { isValidTimeZone } from "@/lib/format";
 import { hashPassword, passwordProblem } from "@/lib/password";
-
-const isUniqueViolation = (err: unknown) => (err as { code?: string }).code === "23505";
 
 // Users ----------------------------------------------------------------------
 
@@ -151,6 +151,61 @@ export async function resetPasswordAction(_prev: FormState, formData: FormData):
   });
   refresh();
   return { ok: `${target.name} must sign in with the new temporary password.` };
+}
+
+/** Lets a member into the Sales module, or takes that away. Owners and admins always have it. */
+export async function setSalesAccessAction(userId: string, allowed: boolean): Promise<FormState> {
+  const admin = await requireAdmin();
+  const target = await manageableUser(admin.id, admin.role, userId);
+  if (!target || target.role !== "member") return fail("Sales access can only be changed for members.");
+  await db.update(users).set({ salesAccess: allowed === true }).where(eq(users.id, target.id));
+  await audit({
+    actorId: admin.id,
+    action: "user.sales_access",
+    entityType: "user",
+    entityId: target.id,
+    summary: `${allowed ? "gave" : "removed"} Sales access ${allowed ? "to" : "from"} ${target.name}`,
+  });
+  refresh();
+  return {};
+}
+
+/** Lets a member into the Finance module, or takes that away. Owners and admins always have it. */
+export async function setFinanceAccessAction(userId: string, allowed: boolean): Promise<FormState> {
+  const admin = await requireAdmin();
+  const target = await manageableUser(admin.id, admin.role, userId);
+  if (!target || target.role !== "member") return fail("Finance access can only be changed for members.");
+  await db.update(users).set({ financeAccess: allowed === true }).where(eq(users.id, target.id));
+  await audit({
+    actorId: admin.id,
+    action: "user.finance_access",
+    entityType: "user",
+    entityId: target.id,
+    summary: `${allowed ? "gave" : "removed"} Finance access ${allowed ? "to" : "from"} ${target.name}`,
+  });
+  refresh();
+  return {};
+}
+
+/**
+ * Sets what an hour of someone's time costs the business. It feeds project
+ * profit in Finance reports and is shown nowhere else. Empty clears it.
+ */
+export async function setCostRateAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  const userId = String(formData.get("userId") ?? "");
+  const raw = String(formData.get("costRate") ?? "").trim();
+  const [target] = zId.safeParse(userId).success
+    ? await db.select({ id: users.id, name: users.name, role: users.role }).from(users).where(eq(users.id, userId)).limit(1)
+    : [];
+  if (!target || target.role === "client") return fail("That person could not be found.");
+  const costRate = raw === "" ? null : parseMoney(raw);
+  if (raw !== "" && costRate === null) return fail("Enter the hourly cost as a number, for example 35.");
+  await db.update(users).set({ costRate }).where(eq(users.id, target.id));
+  // The figure itself is left out of the audit summary on purpose.
+  await audit({ actorId: admin.id, action: "user.cost_rate", entityType: "user", entityId: target.id, summary: `changed the hourly cost of ${target.name}` });
+  refresh();
+  return { ok: "Saved." };
 }
 
 // Workspace settings ---------------------------------------------------------

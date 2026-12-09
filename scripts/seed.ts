@@ -10,14 +10,26 @@
  * Every person and company below is invented.
  */
 import { randomBytes } from "node:crypto";
-import { sql } from "drizzle-orm";
-import { db, pool } from "../src/db/client";
+import { asc, eq, sql } from "drizzle-orm";
+import { db, pool, type Tx } from "../src/db/client";
+import { computeTotals, type Line } from "../src/lib/finance";
 import {
+  activities,
   auditLog,
   clients,
   comments,
+  contacts,
+  customFields,
+  deals,
+  expenses,
+  invoices,
+  leads,
+  lineItems,
   lists,
+  payments,
+  pipelineStages,
   projects,
+  quotes,
   statuses,
   taskAssignees,
   tasks,
@@ -46,6 +58,237 @@ type TaskSeed = {
   estimate?: number; // minutes
   subtasks?: { title: string; done: boolean }[];
 };
+
+const DAY = 86_400_000;
+
+/** A small, believable pipeline: prospects, contacts, deals at every stage, leads and follow-ups. */
+async function seedSales(tx: Tx, ctx: { team: { id: string }[]; clientIds: string[]; today: string }) {
+  const { team, clientIds, today } = ctx;
+  const [owner, priya, tomas] = team;
+  // Tomas sells. Aisha does not, which shows that Sales is opt-in for members.
+  await tx.update(users).set({ salesAccess: true }).where(eq(users.id, tomas.id));
+
+  const stages = await tx.select().from(pipelineStages).orderBy(asc(pipelineStages.position));
+  const [service] = await tx
+    .insert(customFields)
+    .values({ entity: "deal", label: "Service", type: "select", options: ["Website", "SEO", "Branding", "Care plan"] })
+    .returning({ id: customFields.id });
+
+  const prospects = await tx
+    .insert(clients)
+    .values([
+      { name: "Lakeside Veterinary Clinic", lifecycle: "prospect", website: "lakesidevets.example", createdBy: priya.id },
+      { name: "Bright Path Tutoring", lifecycle: "prospect", createdBy: tomas.id },
+      { name: "Summit Roofing Co", lifecycle: "prospect", createdBy: tomas.id },
+    ])
+    .returning({ id: clients.id });
+
+  const people = await tx
+    .insert(contacts)
+    .values([
+      { name: "Dr. Hannah Cole", email: "hannah@mapledental.example", phone: "+1 555 0142", jobTitle: "Practice owner", clientId: clientIds[0], ownerId: priya.id },
+      { name: "Marcus Webb", email: "marcus@northgateplumbing.example", jobTitle: "Owner", clientId: clientIds[1], ownerId: priya.id },
+      { name: "Elena Sato", email: "elena@harborphysio.example", jobTitle: "Clinic manager", clientId: clientIds[2], ownerId: owner.id },
+      { name: "Dr. Omar Haddad", email: "omar@lakesidevets.example", phone: "+1 555 0178", jobTitle: "Clinic director", clientId: prospects[0].id, ownerId: priya.id },
+      { name: "Grace Lindqvist", email: "grace@brightpath.example", jobTitle: "Founder", clientId: prospects[1].id, ownerId: tomas.id },
+      { name: "Dev Patel", email: "dev@summitroofing.example", phone: "+1 555 0163", jobTitle: "Operations manager", clientId: prospects[2].id, ownerId: tomas.id },
+    ])
+    .returning({ id: contacts.id });
+
+  const leadRows = await tx
+    .insert(leads)
+    .values([
+      {
+        name: "Nadia Rahman",
+        email: "nadia@rahmanaccounting.example",
+        companyName: "Rahman & Co Accounting",
+        source: "Website form",
+        message: "We need a new website with a secure area where clients can upload documents. Budget is around 8,000. Could we talk this week?",
+      },
+      {
+        name: "Peter Olsen",
+        phone: "+1 555 0119",
+        companyName: "Olsen Landscaping",
+        source: "Referral",
+        message: "Referred by Marcus at Northgate Plumbing. Wants more local enquiries before spring.",
+        status: "working",
+        ownerId: tomas.id,
+      },
+      { name: "Grace Lindqvist", email: "grace@brightpath.example", companyName: "Bright Path Tutoring", source: "Website form", message: "Starting a tutoring business and need a name, logo and simple site.", status: "converted", ownerId: tomas.id },
+      { name: "Rank Booster Team", email: "offers@rank-booster.example", source: "Website form", message: "We can get your site to page one in 7 days. Reply for pricing.", status: "disqualified", disqualifiedReason: "Spam" },
+    ])
+    .returning({ id: leads.id });
+
+  const [website] = await tx.select({ id: projects.id }).from(projects).where(eq(projects.key, "WEB")).limit(1);
+  const dealSeeds: {
+    title: string;
+    client: string;
+    contact: string;
+    stage: number;
+    amount: number;
+    close: number | null; // days from today
+    by: string;
+    service: string;
+    source: string;
+    status?: "won" | "lost";
+    lostReason?: string;
+    lead?: string;
+  }[] = [
+    { title: "New clinic website", client: prospects[0].id, contact: people[3].id, stage: 2, amount: 1_450_000, close: 12, by: priya.id, service: "Website", source: "Referral" },
+    { title: "Local SEO retainer, 12 months", client: prospects[0].id, contact: people[3].id, stage: 1, amount: 960_000, close: 30, by: priya.id, service: "SEO", source: "Referral" },
+    { title: "Brand and website starter", client: prospects[1].id, contact: people[4].id, stage: 0, amount: 680_000, close: 45, by: tomas.id, service: "Branding", source: "Website form", lead: leadRows[2].id },
+    { title: "Lead-generation site and landing pages", client: prospects[2].id, contact: people[5].id, stage: 3, amount: 1_120_000, close: 5, by: tomas.id, service: "Website", source: "Cold outreach" },
+    { title: "Website care plan", client: clientIds[1], contact: people[1].id, stage: 2, amount: 360_000, close: -3, by: priya.id, service: "Care plan", source: "Existing client" },
+    { title: "Patient booking app, phase 2", client: clientIds[2], contact: people[2].id, stage: 1, amount: 1_800_000, close: 60, by: owner.id, service: "Website", source: "Existing client" },
+    { title: "Website redesign", client: clientIds[0], contact: people[0].id, stage: 3, amount: 1_200_000, close: null, by: priya.id, service: "Website", source: "Referral", status: "won" },
+    { title: "Print brochure series", client: clientIds[1], contact: people[1].id, stage: 1, amount: 240_000, close: null, by: tomas.id, service: "Branding", source: "Existing client", status: "lost", lostReason: "Service we do not offer" },
+  ];
+  const dealRows = await tx
+    .insert(deals)
+    .values(
+      dealSeeds.map((d, i) => ({
+        number: i + 1,
+        title: d.title,
+        clientId: d.client,
+        contactId: d.contact,
+        stageId: stages[d.stage].id,
+        status: d.status ?? ("open" as const),
+        ownerId: d.by,
+        amount: d.amount,
+        expectedCloseDate: d.close === null ? null : addDays(today, d.close),
+        source: d.source,
+        lostReason: d.lostReason ?? "",
+        customValues: { [service.id]: d.service },
+        position: (i + 1) * 1000,
+        closedAt: d.status ? new Date(Date.now() - 14 * DAY) : null,
+        projectId: d.status === "won" ? (website?.id ?? null) : null,
+        leadId: d.lead ?? null,
+        createdBy: d.by,
+        createdAt: new Date(Date.now() - (d.status ? 45 : 6 + i * 3) * DAY),
+      })),
+    )
+    .returning({ id: deals.id });
+  await tx.update(workspace).set({ dealSeq: dealSeeds.length }).where(eq(workspace.id, 1));
+  if (website) await tx.update(projects).set({ contractValue: 1_200_000 }).where(eq(projects.id, website.id));
+
+  const logged = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY);
+  await tx.insert(activities).values([
+    { type: "call", subject: "Discovery call", body: "Wants online booking, a page per service and client reviews. Decision by the end of the month.", dealId: dealRows[0].id, ownerId: priya.id, createdBy: priya.id, doneAt: logged(5), createdAt: logged(5) },
+    { type: "email", subject: "Sent the proposal", body: "Two options: template-based build, or custom design with booking integration.", dealId: dealRows[0].id, ownerId: priya.id, createdBy: priya.id, doneAt: logged(2), createdAt: logged(2) },
+    { type: "call", subject: "Walk through the proposal with Omar", dealId: dealRows[0].id, ownerId: priya.id, createdBy: priya.id, dueDate: addDays(today, 2) },
+    { type: "todo", subject: "Send the keyword shortlist", dealId: dealRows[1].id, ownerId: priya.id, createdBy: priya.id, dueDate: today },
+    { type: "note", subject: "Budget is tight until the business launches", body: "Open to a phased start: brand first, website a month later.", dealId: dealRows[2].id, ownerId: tomas.id, createdBy: tomas.id, doneAt: logged(1), createdAt: logged(1) },
+    { type: "meeting", subject: "Site visit and requirements", body: "They want quote requests to go straight to the office phone.", dealId: dealRows[3].id, ownerId: tomas.id, createdBy: tomas.id, doneAt: logged(4), createdAt: logged(4) },
+    { type: "todo", subject: "Send the revised quote", dealId: dealRows[3].id, ownerId: tomas.id, createdBy: tomas.id, dueDate: addDays(today, -1) },
+    { type: "meeting", subject: "Scoping workshop for phase 2", dealId: dealRows[5].id, ownerId: owner.id, createdBy: owner.id, dueDate: addDays(today, 6) },
+    { type: "call", subject: "First call", body: "Around 15 enquiries a month now, wants 40. Sending examples of similar sites.", leadId: leadRows[1].id, ownerId: tomas.id, createdBy: tomas.id, doneAt: logged(1), createdAt: logged(1) },
+    { type: "email", subject: "Send landscaping case studies", leadId: leadRows[1].id, ownerId: tomas.id, createdBy: tomas.id, dueDate: addDays(today, 1) },
+  ]);
+}
+
+/** Finance demo data: settings, one invoice in each state, two quotes and a few expense claims. */
+async function seedFinance(tx: Tx, ctx: { team: { id: string }[]; clientIds: string[]; today: string }) {
+  const { team, clientIds, today } = ctx;
+  const [owner, priya, tomas, aisha] = team;
+  const TAX_BP = 1000;
+  await tx
+    .update(workspace)
+    .set({
+      legalName: "The Digital Elites (demo)",
+      address: "12 Example Street\nSpringfield",
+      taxLabel: "Sales tax",
+      defaultTaxBp: TAX_BP,
+      paymentTermsDays: 14,
+      defaultHourlyRate: 8500,
+      invoiceFooter: "Please pay by bank transfer within 14 days and quote the invoice number.\nThank you for your business.",
+      invoiceSeq: 3,
+      quoteSeq: 2,
+    })
+    .where(eq(workspace.id, 1));
+  for (const [person, rate] of [[owner, 6000], [priya, 4500], [tomas, 3500], [aisha, 3200]] as const) {
+    await tx.update(users).set({ costRate: rate }).where(eq(users.id, person.id));
+  }
+  await tx
+    .update(clients)
+    .set({ billingAddress: "48 Orchard Lane\nSpringfield", billingEmail: "accounts@mapledental.example" })
+    .where(eq(clients.id, clientIds[0]));
+
+  const projectRows = await tx.select({ id: projects.id, key: projects.key }).from(projects);
+  const project = (key: string) => projectRows.find((p) => p.key === key)?.id ?? null;
+  const dealRows = await tx.select({ id: deals.id, number: deals.number }).from(deals);
+  const deal = (number: number) => dealRows.find((d) => d.number === number)?.id ?? null;
+
+  type Doc = { lines: Line[]; totals: ReturnType<typeof computeTotals> };
+  const doc = (lines: Line[]): Doc => ({ lines, totals: computeTotals(lines, TAX_BP) });
+  const money = (d: Doc) => ({ taxBp: TAX_BP, subtotal: d.totals.subtotal, taxAmount: d.totals.taxAmount, total: d.totals.total });
+  const one = (description: string, unitPrice: number, quantity = 100): Line => ({ description, quantity, unitPrice });
+
+  const invoiceSeeds: { doc: Doc; client: string; project: string | null; number: number | null; issued: number | null; paid: number; paidDaysAgo?: number }[] = [
+    { doc: doc([one("Website redesign, 50% deposit", 600_000)]), client: clientIds[0], project: project("WEB"), number: 1, issued: -40, paid: 660_000, paidDaysAgo: 30 },
+    { doc: doc([one("Local SEO retainer, November", 120_000)]), client: clientIds[1], project: project("SEO"), number: 2, issued: -35, paid: 0 },
+    { doc: doc([one("Brand refresh, stage 1: logo and palette", 250_000), one("Stationery templates", 25_000, 400)]), client: clientIds[2], project: project("BRD"), number: 3, issued: -10, paid: 150_000, paidDaysAgo: 3 },
+    { doc: doc([one("Website redesign, final 50%", 600_000)]), client: clientIds[0], project: project("WEB"), number: null, issued: null, paid: 0 },
+  ];
+  for (const seed of invoiceSeeds) {
+    const issueDate = seed.issued === null ? null : addDays(today, seed.issued);
+    const paidInFull = seed.paid >= seed.doc.totals.total && seed.paid > 0;
+    const [invoice] = await tx
+      .insert(invoices)
+      .values({
+        number: seed.number,
+        clientId: seed.client,
+        projectId: seed.project,
+        status: seed.number === null ? "draft" : paidInFull ? "paid" : "sent",
+        issueDate,
+        dueDate: issueDate ? addDays(issueDate, 14) : null,
+        ...money(seed.doc),
+        amountPaid: seed.paid,
+        paidAt: paidInFull ? new Date(Date.now() - (seed.paidDaysAgo ?? 0) * DAY) : null,
+        createdBy: priya.id,
+      })
+      .returning({ id: invoices.id });
+    await tx.insert(lineItems).values(seed.doc.lines.map((l, position) => ({ invoiceId: invoice.id, ...l, amount: seed.doc.totals.amounts[position], position })));
+    if (seed.paid > 0) {
+      await tx.insert(payments).values({ invoiceId: invoice.id, amount: seed.paid, paidOn: addDays(today, -(seed.paidDaysAgo ?? 0)), method: "Bank transfer", createdBy: priya.id });
+    }
+  }
+
+  const quoteSeeds: { title: string; client: string; deal: string | null; status: "sent" | "accepted"; doc: Doc }[] = [
+    {
+      title: "New clinic website",
+      client: (await tx.select({ id: clients.id }).from(clients).where(eq(clients.name, "Lakeside Veterinary Clinic")))[0].id,
+      deal: deal(1),
+      status: "sent",
+      doc: doc([one("Discovery and sitemap", 150_000), one("Design: home and five page templates", 500_000), one("Build and content entry", 650_000), one("Online booking integration", 150_000)]),
+    },
+    { title: "Website care plan, 12 months", client: clientIds[1], deal: deal(5), status: "accepted", doc: doc([one("Care plan: updates, backups and monitoring, per month", 30_000, 1200)]) },
+  ];
+  for (const [i, seed] of quoteSeeds.entries()) {
+    const [quote] = await tx
+      .insert(quotes)
+      .values({
+        number: i + 1,
+        title: seed.title,
+        clientId: seed.client,
+        dealId: seed.deal,
+        status: seed.status,
+        issueDate: addDays(today, -6),
+        validUntil: addDays(today, 24),
+        notes: "50% on acceptance, 50% on launch. Includes two rounds of revisions.",
+        ...money(seed.doc),
+        createdBy: priya.id,
+      })
+      .returning({ id: quotes.id });
+    await tx.insert(lineItems).values(seed.doc.lines.map((l, position) => ({ quoteId: quote.id, ...l, amount: seed.doc.totals.amounts[position], position })));
+  }
+
+  await tx.insert(expenses).values([
+    { userId: priya.id, spentOn: addDays(today, -12), category: "Software and subscriptions", vendor: "Design tool", description: "Monthly seat", amount: 4500, projectId: project("WEB"), status: "approved", decidedBy: owner.id, decidedAt: new Date(Date.now() - 11 * DAY) },
+    { userId: owner.id, spentOn: addDays(today, -20), category: "Contractors", vendor: "Freelance illustrator", description: "Icon set for the brand refresh", amount: 60_000, projectId: project("BRD"), status: "approved", decidedBy: owner.id, decidedAt: new Date(Date.now() - 19 * DAY) },
+    { userId: tomas.id, spentOn: addDays(today, -2), category: "Advertising", vendor: "Search ads", description: "Test campaign budget", amount: 25_000, projectId: project("SEO") },
+    { userId: aisha.id, spentOn: addDays(today, -1), category: "Travel", vendor: "Taxi", description: "Client workshop", amount: 3850 },
+  ]);
+}
 
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set.");
@@ -299,12 +542,15 @@ async function main() {
       }
       await tx.update(projects).set({ taskSeq: number }).where(sql`${projects.id} = ${project.id}`);
     }
+
+    await seedSales(tx, { team, clientIds: clientRows.map((c) => c.id), today });
+    await seedFinance(tx, { team, clientIds: clientRows.map((c) => c.id), today });
   });
 
   console.log("Demo workspace created.");
   console.log("  Owner:   owner@example.com");
   console.log("  Admin:   priya@example.com");
-  console.log("  Members: tomas@example.com, aisha@example.com");
+  console.log("  Members: tomas@example.com (has Sales access), aisha@example.com (does not)");
   console.log("  Client:  client@example.com (portal user for Maple Dental Studio)");
   console.log(`  Password for all demo accounts: ${password}`);
   console.log("Use this data for exploring only. Start from an empty database for real work.");

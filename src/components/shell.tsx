@@ -2,15 +2,25 @@
 
 import {
   Building2,
+  CalendarCheck,
+  ChartColumn,
   Clock,
+  Contact,
+  FileText,
   FolderKanban,
   House,
   Inbox,
+  Kanban,
+  Landmark,
   ListTodo,
+  ReceiptText,
   ScrollText,
   Settings,
+  SlidersHorizontal,
   Square,
+  UserPlus,
   Users,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -19,7 +29,14 @@ import { useEffect, useState } from "react";
 import { stopTimerAction } from "@/actions/time";
 import { useServerAction } from "./forms";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; exact?: boolean };
+type NavItem = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  exact?: boolean;
+  /** Extra path prefixes that keep this item marked as current. */
+  also?: string[];
+};
 
 const MAIN: NavItem[] = [
   { href: "/", label: "Home", icon: House, exact: true },
@@ -30,13 +47,50 @@ const MAIN: NavItem[] = [
   { href: "/inbox", label: "Inbox", icon: Inbox },
 ];
 
+const SALES: NavItem[] = [
+  { href: "/sales", label: "Pipeline", icon: Kanban, exact: true, also: ["/sales/deals"] },
+  { href: "/sales/leads", label: "Leads", icon: UserPlus },
+  { href: "/sales/contacts", label: "Contacts", icon: Contact },
+  { href: "/sales/follow-ups", label: "Follow-ups", icon: CalendarCheck },
+  { href: "/sales/reports", label: "Reports", icon: ChartColumn },
+];
+
+const QUOTES: NavItem = { href: "/quotes", label: "Quotes", icon: FileText };
+const EXPENSES: NavItem = { href: "/expenses", label: "Expenses", icon: Wallet };
+
+const FINANCE: NavItem[] = [
+  { href: "/finance", label: "Invoices", icon: ReceiptText, exact: true, also: ["/finance/invoices"] },
+  { href: "/finance/reports", label: "Reports", icon: ChartColumn },
+];
+
 const ADMIN: NavItem[] = [
   { href: "/admin/team", label: "Team", icon: Users },
+  { href: "/admin/sales", label: "Sales settings", icon: SlidersHorizontal },
+  { href: "/admin/finance", label: "Finance settings", icon: Landmark },
   { href: "/admin/audit", label: "Audit log", icon: ScrollText },
   { href: "/admin/settings", label: "Settings", icon: Settings },
 ];
 
-const PLANNED = ["Sales", "Finance", "Employee"];
+const PLANNED = ["Employee"];
+
+/**
+ * The sections a person sees. Quotes sit with Sales for people who sell, and
+ * with Finance for people who only bill. Expenses are for everyone on the team.
+ */
+function sections(access: { sales: boolean; finance: boolean; admin: boolean }) {
+  return {
+    main: [...MAIN, EXPENSES],
+    sales: access.sales ? [...SALES.slice(0, 2), QUOTES, ...SALES.slice(2)] : [],
+    finance: access.finance ? [FINANCE[0], ...(access.sales ? [] : [QUOTES]), ...FINANCE.slice(1)] : [],
+    admin: access.admin ? ADMIN : [],
+  };
+}
+
+function isCurrent(item: NavItem, pathname: string): boolean {
+  if (item.also?.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) return true;
+  if (item.exact) return pathname === item.href;
+  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+}
 
 function NavLink({ item, active, badge }: { item: NavItem; active: boolean; badge?: number }) {
   const Icon = item.icon;
@@ -54,31 +108,73 @@ function NavLink({ item, active, badge }: { item: NavItem; active: boolean; badg
       {badge ? (
         <span className="tabular rounded-full bg-brand px-1.5 text-[0.8rem] font-bold leading-5 text-brand-fg">
           {badge > 99 ? "99+" : badge}
-          <span className="sr-only"> unread</span>
+          <span className="sr-only"> new</span>
         </span>
       ) : null}
     </Link>
   );
 }
 
-/** Sidebar navigation. `admin` adds the admin section; `unread` badges the inbox. */
-export function SideNav({ admin, unread }: { admin: boolean; unread: number }) {
+/**
+ * Sidebar navigation. `sales`, `finance` and `admin` add those sections. The
+ * badges count unread inbox items, new leads, and expenses waiting for a decision.
+ */
+export function SideNav({
+  admin,
+  sales,
+  finance,
+  unread,
+  newLeads,
+  pendingExpenses,
+}: {
+  admin: boolean;
+  sales: boolean;
+  finance: boolean;
+  unread: number;
+  newLeads: number;
+  pendingExpenses: number;
+}) {
   const pathname = usePathname();
-  const isActive = (item: NavItem) =>
-    item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);
+  const isActive = (item: NavItem) => isCurrent(item, pathname);
+  const nav = sections({ sales, finance, admin });
 
   return (
     <nav aria-label="Main" className="flex flex-col gap-6">
       <div className="flex flex-col gap-0.5">
-        {MAIN.map((item) => (
+        {nav.main.map((item) => (
           <NavLink
             key={item.href}
             item={item}
             active={isActive(item)}
-            badge={item.href === "/inbox" ? unread : undefined}
+            badge={item.href === "/inbox" ? unread : item.href === "/expenses" ? pendingExpenses : undefined}
           />
         ))}
       </div>
+      {sales ? (
+        <div>
+          <p className="mb-1 px-2.5 text-[0.86rem] font-semibold text-muted">Sales</p>
+          <div className="flex flex-col gap-0.5">
+            {nav.sales.map((item) => (
+              <NavLink
+                key={item.href}
+                item={item}
+                active={isActive(item)}
+                badge={item.href === "/sales/leads" ? newLeads : undefined}
+              />
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {finance ? (
+        <div>
+          <p className="mb-1 px-2.5 text-[0.86rem] font-semibold text-muted">Finance</p>
+          <div className="flex flex-col gap-0.5">
+            {nav.finance.map((item) => (
+              <NavLink key={item.href} item={item} active={isActive(item)} />
+            ))}
+          </div>
+        </div>
+      ) : null}
       {admin ? (
         <div>
           <p className="mb-1 px-2.5 text-[0.86rem] font-semibold text-muted">Admin</p>
@@ -104,15 +200,14 @@ export function SideNav({ admin, unread }: { admin: boolean; unread: number }) {
 }
 
 /** The same destinations as a horizontal strip, for narrow screens where the sidebar is hidden. */
-export function MobileNav({ admin }: { admin: boolean }) {
+export function MobileNav({ admin, sales, finance }: { admin: boolean; sales: boolean; finance: boolean }) {
   const pathname = usePathname();
-  const items = admin ? [...MAIN, ...ADMIN] : MAIN;
+  const nav = sections({ sales, finance, admin });
+  const items = [...nav.main, ...nav.sales, ...nav.finance, ...nav.admin];
   return (
-    <nav aria-label="Main" className="flex gap-1 overflow-x-auto border-b border-line px-3 py-2 md:hidden">
+    <nav aria-label="Main" className="flex gap-1 overflow-x-auto border-b border-line px-3 py-2 md:hidden print:hidden">
       {items.map((item) => {
-        const active = item.exact
-          ? pathname === item.href
-          : pathname === item.href || pathname.startsWith(`${item.href}/`);
+        const active = isCurrent(item, pathname);
         return (
           <Link
             key={item.href}

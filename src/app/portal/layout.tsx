@@ -31,14 +31,22 @@ async function Account() {
 export default function PortalLayout({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col">
-      <div className="h-2.5 bg-bar" />
-      <header className="border-b border-line">
+      <div className="h-2.5 bg-bar print:hidden" />
+      <header className="border-b border-line print:hidden">
         <div className="mx-auto flex h-16 w-full max-w-4xl items-center gap-4 px-5">
           <Link href="/portal" aria-label="Your projects">
             <Suspense fallback={<Wordmark name={appName} />}>
               <Brand />
             </Suspense>
           </Link>
+          <nav aria-label="Portal" className="flex gap-1">
+            <Link href="/portal" className="rounded-lg px-3 py-1.5 font-semibold text-body hover:bg-canvas">
+              Projects
+            </Link>
+            <Link href="/portal/invoices" className="rounded-lg px-3 py-1.5 font-semibold text-body hover:bg-canvas">
+              Invoices
+            </Link>
+          </nav>
           <div className="ml-auto flex items-center gap-3">
             <Suspense fallback={null}>
               <Account />
@@ -46,7 +54,7 @@ export default function PortalLayout({ children }: { children: ReactNode }) {
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8">{children}</main>
+      <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8 print:max-w-none print:p-0">{children}</main>
     </div>
   );
 }
