@@ -25,12 +25,16 @@ import {
   auditLog,
   clients,
   comments,
+  folders,
   lists,
   notifications,
   projects,
   roles,
   statuses,
+  tags,
   taskAssignees,
+  taskDependencies,
+  taskTags,
   tasks,
   timeEntries,
   users,
@@ -39,6 +43,7 @@ import {
 import { can, canViewProject, isStaff, seesMoney, seesProspects } from "./access";
 import type { SessionUser } from "./auth";
 import { addDays, escapeLike } from "./format";
+import { canSeePrivateProject, visibleProjectSql } from "./project-data";
 
 const count = sql<number>`count(*)::int`;
 
@@ -149,7 +154,7 @@ function taskCounts() {
       done: sql<number>`count(${tasks.completedAt})::int`.as("done"),
     })
     .from(tasks)
-    .where(isNull(tasks.parentId))
+    .where(and(isNull(tasks.parentId), isNull(tasks.archivedAt)))
     .groupBy(tasks.projectId)
     .as("task_counts");
 }
@@ -162,7 +167,8 @@ export async function listProjects(
 ) {
   if (!isStaff(user.role)) return [];
   const counts = taskCounts();
-  const where: (SQL | undefined)[] = [];
+  // Private projects are listed only for the people on them.
+  const where: (SQL | undefined)[] = [visibleProjectSql(user)];
   if (!opts.includeArchived) where.push(isNull(projects.archivedAt));
   if (opts.clientId) where.push(eq(projects.clientId, opts.clientId));
   return db
@@ -176,11 +182,16 @@ export async function listProjects(
       clientName: clients.name,
       clientVisible: projects.clientVisible,
       archivedAt: projects.archivedAt,
+      folderId: projects.folderId,
+      folderName: folders.name,
+      folderPosition: folders.position,
+      isPrivate: projects.isPrivate,
       total: sql<number>`coalesce(${counts.total}, 0)`,
       done: sql<number>`coalesce(${counts.done}, 0)`,
     })
     .from(projects)
     .leftJoin(clients, eq(projects.clientId, clients.id))
+    .leftJoin(folders, eq(projects.folderId, folders.id))
     .leftJoin(counts, eq(counts.projectId, projects.id))
     .where(and(...where))
     .orderBy(asc(projects.name));
@@ -195,6 +206,7 @@ export async function getProject(user: SessionUser, id: string) {
     .where(eq(projects.id, id))
     .limit(1);
   if (!row || !canViewProject(user, row.project)) return null;
+  if (isStaff(user.role) && !(await canSeePrivateProject(user, row.project))) return null;
   // The agreed fee and the billing rate are money on the client's record: they are
   // returned only to roles that may see money there, and blanked for everyone else.
   const money = seesMoney(user, "clients");
@@ -218,6 +230,9 @@ export type TaskFilters = {
   assigneeId?: string;
   priority?: Priority;
   listId?: string;
+  typeId?: string;
+  /** A tag's name, matched without regard to case. */
+  tag?: string;
   q?: string;
 };
 
@@ -232,6 +247,13 @@ export type TaskRow = {
   estimateMinutes: number | null;
   position: number;
   listId: string | null;
+  typeId: string | null;
+  isMilestone: boolean;
+  /** True while a task this one waits for is still open. */
+  blocked: boolean;
+  /** Tasks this one waits for, for the timeline's arrows. */
+  blockedBy: string[];
+  tags: { name: string; color: string }[];
   done: boolean;
   assignees: Person[];
   subtaskTotal: number;
@@ -257,9 +279,15 @@ async function assigneesFor(taskIds: string[]): Promise<Map<string, Person[]>> {
 
 /** Top-level tasks of a project. The caller must already have checked project access. */
 export async function listTasks(projectId: string, filters: TaskFilters = {}): Promise<TaskRow[]> {
-  const where: (SQL | undefined)[] = [eq(tasks.projectId, projectId), isNull(tasks.parentId)];
+  const where: (SQL | undefined)[] = [eq(tasks.projectId, projectId), isNull(tasks.parentId), isNull(tasks.archivedAt)];
   if (filters.priority) where.push(eq(tasks.priority, filters.priority));
   if (filters.listId) where.push(eq(tasks.listId, filters.listId));
+  if (filters.typeId) where.push(eq(tasks.typeId, filters.typeId));
+  if (filters.tag) {
+    where.push(
+      sql`exists (select 1 from ${taskTags} inner join ${tags} on ${tags.id} = ${taskTags.tagId} where ${taskTags.taskId} = ${tasks.id} and lower(${tags.name}) = ${filters.tag.toLowerCase()})`,
+    );
+  }
   if (filters.q) where.push(ilike(tasks.title, `%${escapeLike(filters.q)}%`));
   if (filters.assigneeId) {
     where.push(
@@ -278,6 +306,8 @@ export async function listTasks(projectId: string, filters: TaskFilters = {}): P
       estimateMinutes: tasks.estimateMinutes,
       position: tasks.position,
       listId: tasks.listId,
+      typeId: tasks.typeId,
+      isMilestone: tasks.isMilestone,
       completedAt: tasks.completedAt,
     })
     .from(tasks)
@@ -286,7 +316,7 @@ export async function listTasks(projectId: string, filters: TaskFilters = {}): P
     .limit(2000);
 
   const ids = rows.map((r) => r.id);
-  const [assigneeMap, subRows] = await Promise.all([
+  const [assigneeMap, subRows, tagRows, depRows] = await Promise.all([
     assigneesFor(ids),
     ids.length
       ? db
@@ -296,15 +326,30 @@ export async function listTasks(projectId: string, filters: TaskFilters = {}): P
             done: sql<number>`count(${tasks.completedAt})::int`,
           })
           .from(tasks)
-          .where(inArray(tasks.parentId, ids))
+          .where(and(inArray(tasks.parentId, ids), isNull(tasks.archivedAt)))
           .groupBy(tasks.parentId)
+      : Promise.resolve([]),
+    ids.length
+      ? db.select({ taskId: taskTags.taskId, name: tags.name, color: tags.color }).from(taskTags).innerJoin(tags, eq(taskTags.tagId, tags.id)).where(inArray(taskTags.taskId, ids)).orderBy(asc(tags.name))
+      : Promise.resolve([]),
+    ids.length
+      ? db
+          .select({ taskId: taskDependencies.taskId, blockedById: taskDependencies.blockedById, open: sql<boolean>`blocker.completed_at is null and blocker.archived_at is null` })
+          .from(taskDependencies)
+          .innerJoin(sql`tasks blocker`, sql`blocker.id = ${taskDependencies.blockedById}`)
+          .where(inArray(taskDependencies.taskId, ids))
       : Promise.resolve([]),
   ]);
   const subMap = new Map(subRows.map((s) => [s.parentId, s]));
+  const tagMap = new Map<string, { name: string; color: string }[]>();
+  for (const t of tagRows) tagMap.set(t.taskId, [...(tagMap.get(t.taskId) ?? []), { name: t.name, color: t.color }]);
 
   return rows.map(({ completedAt, ...r }) => ({
     ...r,
     done: completedAt !== null,
+    blocked: depRows.some((d) => d.taskId === r.id && d.open),
+    blockedBy: depRows.filter((d) => d.taskId === r.id).map((d) => d.blockedById),
+    tags: tagMap.get(r.id) ?? [],
     assignees: assigneeMap.get(r.id) ?? [],
     subtaskTotal: subMap.get(r.id)?.total ?? 0,
     subtaskDone: subMap.get(r.id)?.done ?? 0,
@@ -315,12 +360,13 @@ export async function listTasks(projectId: string, filters: TaskFilters = {}): P
 export async function getTaskDetail(user: SessionUser, taskId: string) {
   if (!isStaff(user.role)) return null;
   const [row] = await db
-    .select({ task: tasks, projectKey: projects.key, projectName: projects.name })
+    .select({ task: tasks, projectKey: projects.key, projectName: projects.name, isPrivate: projects.isPrivate, leadId: projects.leadId })
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .where(eq(tasks.id, taskId))
     .limit(1);
   if (!row) return null;
+  if (!(await canSeePrivateProject(user, { id: row.task.projectId, isPrivate: row.isPrivate, leadId: row.leadId }))) return null;
 
   const [assigneeMap, subtasks, commentRows, activity, entries, parentRows] = await Promise.all([
     assigneesFor([taskId]),
@@ -333,7 +379,7 @@ export async function getTaskDetail(user: SessionUser, taskId: string) {
         completedAt: tasks.completedAt,
       })
       .from(tasks)
-      .where(eq(tasks.parentId, taskId))
+      .where(and(eq(tasks.parentId, taskId), isNull(tasks.archivedAt)))
       .orderBy(asc(tasks.position), asc(tasks.number)),
     db
       .select({
@@ -422,7 +468,7 @@ export async function listMyTasks(user: SessionUser) {
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(statuses, eq(tasks.statusId, statuses.id))
     .where(
-      and(eq(taskAssignees.userId, user.id), isNull(tasks.completedAt), isNull(projects.archivedAt)),
+      and(eq(taskAssignees.userId, user.id), isNull(tasks.completedAt), isNull(tasks.archivedAt), isNull(projects.archivedAt), visibleProjectSql(user)),
     )
     .orderBy(sql`${tasks.dueDate} asc nulls last`, asc(tasks.createdAt))
     .limit(500);
@@ -501,7 +547,7 @@ export async function getProjectTrackedMinutes(projectId: string): Promise<numbe
 // Home -----------------------------------------------------------------------
 
 export async function getHomeStats(user: SessionUser, today: string, weekStart: string) {
-  const mine = and(eq(taskAssignees.userId, user.id), isNull(tasks.completedAt), isNull(projects.archivedAt));
+  const mine = and(eq(taskAssignees.userId, user.id), isNull(tasks.completedAt), isNull(tasks.archivedAt), isNull(projects.archivedAt));
   const [taskStats] = await db
     .select({
       open: count,
@@ -570,6 +616,8 @@ export async function searchAll(user: SessionUser, query: string) {
       .where(
         and(
           isNull(projects.archivedAt),
+          isNull(tasks.archivedAt),
+          visibleProjectSql(user),
           keyMatch
             ? or(
                 ilike(tasks.title, pattern),
@@ -583,7 +631,7 @@ export async function searchAll(user: SessionUser, query: string) {
     db
       .select({ id: projects.id, name: projects.name, key: projects.key })
       .from(projects)
-      .where(and(isNull(projects.archivedAt), or(ilike(projects.name, pattern), ilike(projects.key, pattern))))
+      .where(and(isNull(projects.archivedAt), visibleProjectSql(user), or(ilike(projects.name, pattern), ilike(projects.key, pattern))))
       .orderBy(asc(projects.name))
       .limit(10),
     db
@@ -686,7 +734,7 @@ export async function listPortalProjects(user: SessionUser) {
       done: sql<number>`count(${tasks.completedAt})::int`.as("done"),
     })
     .from(tasks)
-    .where(and(isNull(tasks.parentId), eq(tasks.clientVisible, true)))
+    .where(and(isNull(tasks.parentId), isNull(tasks.archivedAt), eq(tasks.clientVisible, true)))
     .groupBy(tasks.projectId)
     .as("portal_counts");
   return db
@@ -717,7 +765,8 @@ export async function getPortalProject(user: SessionUser, projectId: string) {
   const rows = await db
     .select({
       id: tasks.id,
-      title: tasks.title,
+      // The client reads the title written for them when there is one.
+      title: sql<string>`coalesce(nullif(${tasks.clientTitle}, ''), ${tasks.title})`,
       dueDate: tasks.dueDate,
       done: sql<boolean>`${tasks.completedAt} is not null`,
       statusName: statuses.name,
@@ -726,7 +775,7 @@ export async function getPortalProject(user: SessionUser, projectId: string) {
     })
     .from(tasks)
     .innerJoin(statuses, eq(tasks.statusId, statuses.id))
-    .where(and(eq(tasks.projectId, projectId), isNull(tasks.parentId), eq(tasks.clientVisible, true)))
+    .where(and(eq(tasks.projectId, projectId), isNull(tasks.parentId), isNull(tasks.archivedAt), eq(tasks.clientVisible, true)))
     .orderBy(asc(statuses.position), asc(tasks.position));
   return {
     project: {

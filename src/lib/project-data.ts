@@ -194,6 +194,28 @@ async function describeLinks(user: SessionUser, links: (typeof taskLinks.$inferS
   });
 }
 
+/** Records a task can be linked to, limited to the kinds this person may open. Newest first. */
+export async function linkChoices(user: SessionUser) {
+  const [dealRows, clientRows, invoiceRows] = await Promise.all([
+    can(user, "deals") ? db.select({ id: deals.id, label: deals.title }).from(deals).orderBy(desc(deals.createdAt)).limit(300) : null,
+    can(user, "clients") ? db.select({ id: clients.id, label: clients.name }).from(clients).orderBy(asc(clients.name)).limit(300) : null,
+    can(user, "invoices")
+      ? db.select({ id: invoices.id, label: sql<string>`coalesce('Invoice ' || ${invoices.number}::text, 'Draft invoice')` }).from(invoices).orderBy(desc(invoices.createdAt)).limit(300)
+      : null,
+  ]);
+  return { ...(dealRows ? { deal: dealRows } : {}), ...(clientRows ? { client: clientRows } : {}), ...(invoiceRows ? { invoice: invoiceRows } : {}) };
+}
+
+/** Archived top-level tasks of a project, newest first, for the restore list. */
+export async function listArchivedTasks(projectId: string) {
+  return db
+    .select({ id: tasks.id, number: tasks.number, title: tasks.title, archivedAt: tasks.archivedAt })
+    .from(tasks)
+    .where(and(eq(tasks.projectId, projectId), sql`${tasks.archivedAt} is not null`, isNull(tasks.parentId)))
+    .orderBy(desc(tasks.archivedAt))
+    .limit(200);
+}
+
 /** Tasks of a project to pick from, for "waits for". Open ones first. */
 export async function listTaskChoices(projectId: string, exceptId: string) {
   return db

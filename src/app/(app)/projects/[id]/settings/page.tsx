@@ -11,6 +11,9 @@ import { can } from "@/lib/access";
 import { requireCan } from "@/lib/auth";
 import { getProject, getProjectMeta, listClients, listStaff } from "@/lib/data";
 import { isUuid } from "@/lib/urls";
+import { MembersPicker, ProjectPlaceForm, QaToggle } from "@/components/project-extras";
+import { ArchiveTaskButton } from "@/components/task-extras";
+import { listArchivedTasks, listFolders, listProjectMembers } from "@/lib/project-data";
 
 export const metadata: Metadata = { title: "Project settings" };
 
@@ -20,7 +23,15 @@ export default async function ProjectSettingsPage({ params }: { params: Promise<
   if (!isUuid(id)) notFound();
   const project = await getProject(user, id);
   if (!project) notFound();
-  const [meta, clients, staff, taskTemplates] = await Promise.all([getProjectMeta(id), listClients(), listStaff(), templateOptions("task_list")]);
+  const [meta, clients, staff, taskTemplates, folders, members, archivedTasks] = await Promise.all([
+    getProjectMeta(id),
+    listClients(),
+    listStaff(),
+    templateOptions("task_list"),
+    listFolders(),
+    listProjectMembers(id),
+    listArchivedTasks(id),
+  ]);
 
   return (
     <div className="max-w-3xl">
@@ -53,6 +64,29 @@ export default async function ProjectSettingsPage({ params }: { params: Promise<
           clients={clients.map((c) => ({ id: c.id, name: c.name }))}
           staff={staff}
         />
+      </section>
+
+      <section className="mb-10" aria-labelledby="team-title">
+        <h2 id="team-title" className="section-title">
+          Folder, privacy and team
+        </h2>
+        <p className="hint mb-3">The team is who works on the project. On a private project it is also who can see it.</p>
+        <ProjectPlaceForm projectId={id} folderId={project.folderId} isPrivate={project.isPrivate} folders={folders} />
+        <div className="mt-5">
+          <p className="label">Team</p>
+          <MembersPicker projectId={id} staff={staff} members={members.map((m) => ({ id: m.id, role: m.role }))} />
+        </div>
+      </section>
+
+      <section className="mb-10" aria-labelledby="qa-settings-title">
+        <h2 id="qa-settings-title" className="section-title">
+          QA
+        </h2>
+        <p className="hint mb-3">
+          With QA on, a task goes To do, In progress, Ready for QA, then Changes needed or Approved, and only then Done. The reviewer is the project lead
+          {project.leadId ? "" : " (none is set yet: choose one above)"}, unless the task&apos;s type names someone else. Reviewers and QA checklists per type are under Automation, Custom fields.
+        </p>
+        {can(user, "projects", "delete") ? <QaToggle projectId={id} required={project.qaRequired} /> : <p className="text-muted">{project.qaRequired ? "QA is on." : "QA is off."} A project lead can change this.</p>}
       </section>
 
       <div className="mb-10 empty:hidden">
@@ -117,6 +151,28 @@ export default async function ProjectSettingsPage({ params }: { params: Promise<
         </ul>
         <ListAddForm projectId={id} />
       </section>
+
+      {archivedTasks.length > 0 ? (
+        <section className="mb-10" aria-labelledby="archived-tasks-title" data-archived-tasks>
+          <h2 id="archived-tasks-title" className="section-title">
+            Archived tasks
+          </h2>
+          <p className="hint mb-3">Archived tasks are out of every view. Restoring one brings it back with its subtasks.</p>
+          <ul className="divide-y divide-line border-y border-line">
+            {archivedTasks.map((task) => (
+              <li key={task.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                <span>
+                  <span className="tabular mr-2 font-semibold text-muted">
+                    {project.key}-{task.number}
+                  </span>
+                  <span className="font-semibold text-ink">{task.title}</span>
+                </span>
+                <ArchiveTaskButton taskId={task.id} archived />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {can(user, "projects", "delete") ? (
         <section aria-labelledby="archive-title" className="rounded-xl border border-line-strong p-4">

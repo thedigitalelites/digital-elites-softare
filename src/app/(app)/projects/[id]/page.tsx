@@ -175,6 +175,7 @@ export default async function ProjectPage({
             lists={meta.lists}
             projectShared={project.clientVisible}
             today={today}
+            qaRequired={project.qaRequired}
           />
         ) : null}
       </Editable>

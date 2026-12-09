@@ -40,7 +40,7 @@ export async function runDailyReminders(now: Date = new Date(), options: { force
         .innerJoin(projects, eq(tasks.projectId, projects.id))
         .innerJoin(taskAssignees, eq(taskAssignees.taskId, tasks.id))
         .innerJoin(users, eq(users.id, taskAssignees.userId))
-        .where(and(eq(tasks.dueDate, due), isNull(tasks.completedAt), isNull(projects.archivedAt), eq(users.isActive, true)));
+        .where(and(eq(tasks.dueDate, due), isNull(tasks.completedAt), isNull(tasks.archivedAt), isNull(projects.archivedAt), eq(users.isActive, true)));
     const tomorrow = await open(addDays(today, 1));
     const justOverdue = await open(addDays(today, -1));
     for (const t of tomorrow) {

@@ -9,6 +9,8 @@ import { audit } from "@/lib/audit";
 import { requireCan } from "@/lib/auth";
 import { fail, firstIssue, zId, zName, zText, type FormState } from "@/lib/forms";
 import { isIsoDate, parseDuration } from "@/lib/format";
+import { getToday } from "@/lib/workspace";
+import { openBlockers } from "@/lib/ops/task-extras";
 import { ARCHIVED, GONE, addComment, createTask, firstStatus, loadTask, setTaskAssignees, updateTask, type TaskChange } from "@/lib/ops/tasks";
 
 const zDateOrNull = z
@@ -51,6 +53,9 @@ const patchSchema = z
     estimate: z.string().max(20),
     listId: zId.nullable(),
     clientVisible: z.boolean(),
+    clientTitle: zText(300),
+    typeId: zId.nullable(),
+    isMilestone: z.boolean(),
   })
   .partial()
   .strict();
@@ -68,11 +73,26 @@ export async function updateTaskAction(taskId: string, patch: TaskPatch): Promis
     if (estimate.trim() !== "" && minutes === null) return fail("Write the estimate like 2h 30m, 45m or 1.5.");
     change.estimateMinutes = minutes;
   }
-  const result = await updateTask(user, taskId, change);
+  const { today } = await getToday();
+  const result = await updateTask(user, taskId, change, { today });
   if (!result.ok) return fail(result.error);
   if (!result.value.changed) return { ok: "No changes." };
   refresh();
-  return { ok: "Saved." };
+  return { ok: await savedMessage(taskId, change, result.value.next) };
+}
+
+/** "Saved", plus what the person should know: the task still waits for another one, or a repeating task made its successor. */
+async function savedMessage(taskId: string, change: TaskChange, next?: string | null): Promise<string> {
+  const notes: string[] = [];
+  if (next) notes.push(`The next one in the series is ${next}.`);
+  if (change.statusId) {
+    const blockers = await openBlockers(taskId);
+    if (blockers.length > 0) {
+      const refs = blockers.map((b) => `${b.projectKey}-${b.number}`).join(", ");
+      notes.push(`Heads up: this task waits for ${refs}, which ${blockers.length === 1 ? "is" : "are"} still open.`);
+    }
+  }
+  return ["Saved.", ...notes].join(" ");
 }
 
 /** Board drag and drop: a new status, a new place in the column, or both. */
@@ -80,10 +100,11 @@ export async function moveTaskAction(taskId: string, statusId: string, position:
   const user = await requireCan("projects", "edit");
   if (!Number.isFinite(position) || Math.abs(position) > 1e12) return fail("That position is not valid.");
   if (!zId.safeParse(statusId).success) return fail("That status no longer exists in this project.");
-  const result = await updateTask(user, taskId, { statusId, position });
+  const { today } = await getToday();
+  const result = await updateTask(user, taskId, { statusId, position }, { today });
   if (!result.ok) return fail(result.error);
   refresh();
-  return { ok: "Moved." };
+  return { ok: (await savedMessage(taskId, { statusId }, result.value.next)).replace("Saved.", "Moved.") };
 }
 
 /** Tick or untick a task: moves it to the project's first done or first not-started status. */
@@ -95,10 +116,11 @@ export async function setTaskDoneAction(taskId: string, done: boolean): Promise<
   if ((found.task.completedAt !== null) === done) return { ok: "No changes." };
   const status = await firstStatus(found.task.projectId, done ? "done" : "todo");
   if (!status) return fail("This project has no status for that. Add one in the project settings.");
-  const result = await updateTask(user, taskId, { statusId: status.id });
+  const { today } = await getToday();
+  const result = await updateTask(user, taskId, { statusId: status.id }, { today });
   if (!result.ok) return fail(result.error);
   refresh();
-  return { ok: "Saved." };
+  return { ok: await savedMessage(taskId, { statusId: status.id }, result.value.next) };
 }
 
 export async function setAssigneesAction(taskId: string, userIds: string[]): Promise<FormState> {

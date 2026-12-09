@@ -6,8 +6,8 @@
  *
  *   npm run worker                 run until stopped
  *   npm run worker -- --once all   run every job once and exit (also: emails,
- *                                  notifications, automations, webhooks, digests,
- *                                  reminders, cleanup, backup)
+ *                                  notifications, automations, webhooks, recurring,
+ *                                  time_alerts, digests, reminders, cleanup, backup)
  */
 import { sql } from "drizzle-orm";
 import { db, pool } from "../src/db/client";
@@ -15,6 +15,7 @@ import { jobRuns } from "../src/db/schema";
 import { runBackup, runNightlyBackup } from "../src/jobs/backup";
 import { runDailyCleanup } from "../src/jobs/cleanup";
 import { deliverInstantEmails, deliverPushes, sendDigests } from "../src/jobs/notifications";
+import { runRecurring, runTimeAlerts } from "../src/jobs/projects";
 import { runDailyReminders } from "../src/jobs/reminders";
 import { automationPass } from "../src/lib/automation/engine";
 import { deliverDueEmails } from "../src/lib/email/outbox";
@@ -38,6 +39,8 @@ const jobs: Record<string, () => Promise<unknown>> = {
   emails: () => deliverDueEmails(),
   automations: async () => ({ did: await automationPass() }),
   webhooks: () => deliverDueWebhooks(),
+  recurring: () => runRecurring(),
+  time_alerts: () => runTimeAlerts(),
   digests: () => sendDigests(),
   reminders: () => runDailyReminders(new Date(), { force: true }),
   cleanup: () => runDailyCleanup(),
@@ -45,7 +48,7 @@ const jobs: Record<string, () => Promise<unknown>> = {
 };
 
 async function once(which: string): Promise<void> {
-  const names = which === "all" ? ["automations", "webhooks", "notifications", "digests", "reminders", "emails", "cleanup"] : [which];
+  const names = which === "all" ? ["recurring", "time_alerts", "automations", "webhooks", "notifications", "digests", "reminders", "emails", "cleanup"] : [which];
   for (const name of names) {
     const job = jobs[name];
     if (!job) throw new Error(`Unknown job "${name}". Use one of: ${Object.keys(jobs).join(", ")}, all.`);
@@ -74,6 +77,8 @@ async function forever(): Promise<void> {
     await attempt("backup", () => runNightlyBackup());
     // About once a minute: digests and the worker's sign of life, shown under Admin, Files and backups.
     if (minute) {
+      await attempt("recurring", jobs.recurring);
+      await attempt("time_alerts", jobs.time_alerts);
       await attempt("digests", jobs.digests);
       await attempt("heartbeat", async () => {
         await db.insert(jobRuns).values({ job: "worker-heartbeat", period: "latest" }).onConflictDoUpdate({ target: [jobRuns.job, jobRuns.period], set: { ranAt: sql`now()` } });

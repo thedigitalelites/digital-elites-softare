@@ -5,10 +5,15 @@ import { can, canEditTimeEntry } from "@/lib/access";
 import type { SessionUser } from "@/lib/auth";
 import { getRunningTimer, getTaskDetail, listStaff, type ListRow, type StatusRow } from "@/lib/data";
 import { formatDate, formatMinutes, relativeTime } from "@/lib/format";
+import { getTaskExtras, linkChoices, listTags, listTaskChoices, listTaskTypes } from "@/lib/project-data";
+import { describeRecurrence } from "@/lib/recurrence";
+import { QA_RESULTS, type QaResult } from "@/lib/task-rules";
 import { projectHref, type ProjectQuery } from "@/lib/urls";
 import { Attachments } from "./attachments";
 import { CustomFieldsCard } from "./custom-fields-card";
 import { ConfirmButton } from "./forms";
+import { RichText } from "./rich-text";
+import { ArchiveTaskButton, Checklist, Dependencies, DescriptionEditor, QaReviewForm, RepeatControl, TagEditor, TaskLinks, Watchers } from "./task-extras";
 import {
   AssigneePicker,
   CommentForm,
@@ -32,6 +37,7 @@ export async function TaskPanel({
   lists,
   projectShared,
   today,
+  qaRequired = false,
 }: {
   user: SessionUser;
   projectId: string;
@@ -41,6 +47,7 @@ export async function TaskPanel({
   lists: ListRow[];
   projectShared: boolean;
   today: string;
+  qaRequired?: boolean;
 }) {
   const closeHref = projectHref(projectId, query, { task: null });
   const detail = await getTaskDetail(user, taskId);
@@ -74,6 +81,7 @@ export async function TaskPanel({
             projectShared={projectShared}
             today={today}
             closeHref={closeHref}
+            qaRequired={qaRequired}
           />
         )}
       </aside>
@@ -91,6 +99,7 @@ async function PanelBody({
   projectShared,
   today,
   closeHref,
+  qaRequired,
 }: {
   user: SessionUser;
   detail: NonNullable<Awaited<ReturnType<typeof getTaskDetail>>>;
@@ -101,9 +110,24 @@ async function PanelBody({
   projectShared: boolean;
   today: string;
   closeHref: string;
+  qaRequired: boolean;
 }) {
   const { task, projectKey, parent } = detail;
-  const [staff, running] = await Promise.all([listStaff(), getRunningTimer(user.id)]);
+  const [staff, running, extras, types, allTags, choices, links] = await Promise.all([
+    listStaff(),
+    getRunningTimer(user.id),
+    getTaskExtras(user, task.id),
+    listTaskTypes(),
+    listTags(),
+    listTaskChoices(projectId, task.id),
+    linkChoices(user),
+  ]);
+  const status = statuses.find((s) => s.id === task.statusId);
+  const underQa = qaRequired && task.parentId === null;
+  const waitingForQa = underQa && status?.qaStage === "ready";
+  const mayReview = task.reviewerId === user.id || can(user, "settings", "edit");
+  const reviewerName = task.reviewerId ? (staff.find((p) => p.id === task.reviewerId)?.name ?? "someone who has left") : null;
+  const canEdit = can(user, "projects", "edit");
   const now = new Date();
   const ref = `${projectKey}-${task.number}`;
   const runningHere = running?.taskId === task.id;
@@ -121,6 +145,7 @@ async function PanelBody({
           </Link>
         ) : null}
         <span className="ml-auto flex items-center gap-2">
+          {canEdit ? <ArchiveTaskButton taskId={task.id} archived={task.archivedAt !== null} /> : null}
           {can(user, "projects", "delete") ? (
             <DeleteTaskButton taskId={task.id} afterHref={parent ? projectHref(projectId, query, { task: parent.id }) : closeHref} />
           ) : null}
@@ -132,6 +157,7 @@ async function PanelBody({
       </div>
 
       <div className="space-y-8 px-5 pb-10 pt-4">
+        {task.archivedAt ? <p className="alert alert-error">This task is archived. Restore it to make changes.</p> : null}
         <TaskFields
           key={task.id}
           task={{
@@ -145,11 +171,77 @@ async function PanelBody({
             estimateMinutes: task.estimateMinutes,
             listId: task.listId,
             clientVisible: task.clientVisible,
+            clientTitle: task.clientTitle,
+            typeId: task.typeId,
+            isMilestone: task.isMilestone,
           }}
           statuses={statusLite}
           lists={listLite}
+          types={types.map((t) => ({ id: t.id, name: t.name }))}
           projectShared={projectShared}
         />
+
+        <DescriptionEditor key={`d-${task.id}-${task.updatedAt.getTime()}`} taskId={task.id} text={task.description} people={staff}>
+          <RichText text={task.description} people={staff} />
+        </DescriptionEditor>
+
+        <section aria-labelledby="tags-title">
+          <h3 id="tags-title" className="section-title mb-2">
+            Tags
+          </h3>
+          <TagEditor taskId={task.id} tags={extras.tags} allTags={allTags} />
+        </section>
+
+        {underQa ? (
+          <section aria-labelledby="qa-title" data-qa>
+            <h3 id="qa-title" className="section-title mb-1">
+              QA review
+            </h3>
+            <p className="text-muted">
+              {waitingForQa
+                ? reviewerName
+                  ? `Waiting for ${reviewerName} to review (round ${Math.max(1, task.qaCycle)}).`
+                  : "Waiting for a review, but nobody is set as reviewer: give the project a lead, or the task type a reviewer. An admin can decide it meanwhile."
+                : task.qaApproved
+                  ? "Approved. It can now be marked done."
+                  : "This project requires QA: move the task to Ready for QA when the work is finished. It can be marked done once it is approved."}
+            </p>
+            {extras.qaChecklist.length > 0 ? (
+              <div className="mt-2">
+                <Checklist taskId={task.id} items={extras.qaChecklist} staff={staff} qa canTick={waitingForQa && mayReview} />
+              </div>
+            ) : null}
+            {waitingForQa && mayReview ? <QaReviewForm taskId={task.id} openLines={extras.qaChecklist.filter((l) => !l.done).length} /> : null}
+            {extras.reviews.length > 0 ? (
+              <ul className="mt-3 space-y-2" data-qa-history>
+                {extras.reviews.map((review) => (
+                  <li key={review.id} className="rounded-lg border border-line px-3 py-2">
+                    <p>
+                      <span className={`font-bold ${review.result === "approved" ? "text-ink" : "text-danger"}`}>{QA_RESULTS[review.result as QaResult] ?? review.result}</span>{" "}
+                      <span className="text-muted">
+                        round {review.cycle}, by {review.reviewerName ?? "someone who has left"}, {relativeTime(review.createdAt, now)}
+                      </span>
+                    </p>
+                    {review.comment ? <p className="mt-0.5 whitespace-pre-wrap text-body">{review.comment}</p> : null}
+                    {review.reason ? <p className="mt-0.5 text-muted">Approved with lines unticked: {review.reason}</p> : null}
+                    {review.checklist.length > 0 ? (
+                      <p className="mt-0.5 text-[0.9rem] text-muted">
+                        Checklist: {review.checklist.filter((c) => c.done).length} of {review.checklist.length} ticked
+                      </p>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+        ) : null}
+
+        <section aria-labelledby="checklist-title">
+          <h3 id="checklist-title" className="section-title mb-1">
+            Checklist
+          </h3>
+          <Checklist taskId={task.id} items={extras.checklist} staff={staff} />
+        </section>
 
         <section aria-labelledby="assignees-title">
           <h3 id="assignees-title" className="section-title mb-2">
@@ -197,6 +289,42 @@ async function PanelBody({
             </div>
           </section>
         )}
+
+        <section aria-labelledby="deps-title">
+          <h3 id="deps-title" className="section-title mb-2">
+            Dependencies
+          </h3>
+          <Dependencies
+            taskId={task.id}
+            blockedBy={extras.blockedBy}
+            blocking={extras.blocking}
+            choices={choices}
+            projectKey={projectKey}
+            hrefFor={Object.fromEntries([...extras.blockedBy, ...extras.blocking].filter((t) => t.projectId === projectId).map((t) => [t.id, projectHref(projectId, query, { task: t.id })]))}
+          />
+        </section>
+
+        <section aria-labelledby="repeat-title">
+          <h3 id="repeat-title" className="section-title mb-2">
+            Repeat
+          </h3>
+          <RepeatControl key={`r-${task.id}-${JSON.stringify(task.recurrence)}`} taskId={task.id} rule={task.recurrence} summary={task.recurrence ? describeRecurrence(task.recurrence) : null} />
+          {task.recurrence?.mode === "schedule" && task.recurrenceNextOn ? <p className="hint mt-1">The next one is made on {formatDate(task.recurrenceNextOn, today)}.</p> : null}
+        </section>
+
+        <section aria-labelledby="watchers-title">
+          <h3 id="watchers-title" className="section-title mb-2">
+            Watchers
+          </h3>
+          <Watchers taskId={task.id} watchers={extras.watchers} meId={user.id} staff={staff} />
+        </section>
+
+        <section aria-labelledby="links-title">
+          <h3 id="links-title" className="section-title mb-2">
+            Linked records
+          </h3>
+          <TaskLinks taskId={task.id} links={extras.links} choices={links} />
+        </section>
 
         <CustomFieldsCard user={user} entity="task" recordId={task.id} />
 
@@ -266,13 +394,13 @@ async function PanelBody({
                       <span className="font-bold text-ink">{comment.authorName ?? "Removed user"}</span>{" "}
                       <span className="text-muted">{relativeTime(comment.createdAt, now)}</span>
                     </p>
-                    <p className="mt-0.5 whitespace-pre-wrap break-words text-body">{comment.body}</p>
+                    <RichText text={comment.body} people={staff} className="mt-0.5" />
                   </div>
                 </li>
               ))}
             </ul>
           ) : null}
-          <CommentForm key={task.id} taskId={task.id} />
+          <CommentForm key={task.id} taskId={task.id} people={staff} />
         </section>
 
         <section aria-labelledby="activity-title">

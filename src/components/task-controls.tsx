@@ -2,7 +2,7 @@
 
 import { Check, Play, Plus, Square } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   addCommentAction,
   createTaskAction,
@@ -17,6 +17,7 @@ import type { Priority } from "@/db/schema";
 import { formatMinutes } from "@/lib/format";
 import { projectHref, type ProjectQuery } from "@/lib/urls";
 import { ActionForm, ConfirmButton, useServerAction } from "./forms";
+import { MentionTextarea } from "./task-extras";
 import { Avatar, PRIORITY_LABEL } from "./ui";
 
 export type StatusLite = { id: string; name: string; color: string };
@@ -207,6 +208,9 @@ type EditableTask = {
   estimateMinutes: number | null;
   listId: string | null;
   clientVisible: boolean;
+  clientTitle: string;
+  typeId: string | null;
+  isMilestone: boolean;
 };
 
 /** The editable fields of a task. Each field saves on its own when changed. */
@@ -214,11 +218,13 @@ export function TaskFields({
   task,
   statuses,
   lists,
+  types = [],
   projectShared,
 }: {
   task: EditableTask;
   statuses: StatusLite[];
   lists: ListLite[];
+  types?: { id: string; name: string }[];
   projectShared: boolean;
 }) {
   const { pending, result, run } = useServerAction();
@@ -257,6 +263,22 @@ export function TaskFields({
             ))}
           </select>
         </dd>
+
+        {types.length > 0 ? (
+          <>
+            <dt className="text-muted">Type</dt>
+            <dd>
+              <select aria-label="Type" className="select h-8" defaultValue={task.typeId ?? ""} onChange={(e) => save({ typeId: e.target.value || null })}>
+                <option value="">No type</option>
+                {types.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </dd>
+          </>
+        ) : null}
 
         <dt className="text-muted">Priority</dt>
         <dd>
@@ -348,22 +370,31 @@ export function TaskFields({
               {projectShared ? null : <span className="text-muted"> (the project is not shared yet)</span>}
             </span>
           </label>
+          {task.clientVisible ? (
+            <input
+              aria-label="Title the client sees"
+              className="input mt-1.5 h-8"
+              placeholder="Title the client sees, if different"
+              maxLength={300}
+              defaultValue={task.clientTitle}
+              onBlur={(e) => {
+                if (e.target.value.trim() !== task.clientTitle) save({ clientTitle: e.target.value });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
+            />
+          ) : null}
+        </dd>
+
+        <dt className="text-muted">Milestone</dt>
+        <dd>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" className="checkbox" defaultChecked={task.isMilestone} onChange={(e) => save({ isMilestone: e.target.checked })} />
+            <span>A date to hit, shown as a diamond on the timeline</span>
+          </label>
         </dd>
       </dl>
-
-      <label className="label mt-5" htmlFor={`desc-${task.id}`}>
-        Description
-      </label>
-      <textarea
-        id={`desc-${task.id}`}
-        defaultValue={task.description}
-        placeholder="What needs to happen, links, acceptance notes"
-        className="textarea min-h-28"
-        maxLength={20000}
-        onBlur={(e) => {
-          if (e.target.value.trim() !== task.description) save({ description: e.target.value });
-        }}
-      />
 
       <p className="mt-1.5 h-5 text-[0.9rem]" aria-live="polite">
         {pending ? (
@@ -452,7 +483,7 @@ export function AssigneePicker({
   );
 }
 
-export function CommentForm({ taskId }: { taskId: string }) {
+export function CommentForm({ taskId, people = [] }: { taskId: string; people?: PersonLite[] }) {
   const [body, setBody] = useState("");
   const { pending, result, run } = useServerAction();
 
@@ -464,13 +495,6 @@ export function CommentForm({ taskId }: { taskId: string }) {
     );
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      submit();
-    }
-  }
-
   return (
     <form
       onSubmit={(e) => {
@@ -479,11 +503,12 @@ export function CommentForm({ taskId }: { taskId: string }) {
       }}
       className="space-y-2"
     >
-      <textarea
+      <MentionTextarea
         value={body}
-        onChange={(e) => setBody(e.target.value)}
-        onKeyDown={onKeyDown}
-        placeholder="Write a comment. Assignees are notified."
+        onValue={setBody}
+        people={people}
+        onSubmit={submit}
+        placeholder="Write a comment. Type @ to mention someone. Assignees and watchers are notified."
         aria-label="Comment"
         className="textarea min-h-20"
         maxLength={5000}
