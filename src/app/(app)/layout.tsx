@@ -5,9 +5,10 @@ import { Suspense, type ReactNode } from "react";
 import { LogoutButton } from "@/components/auth-forms";
 import { MobileNav, SideNav, TimerWidget } from "@/components/shell";
 import { Avatar, Wordmark } from "@/components/ui";
-import { isAdmin } from "@/lib/access";
+import { canUseSales, isAdmin } from "@/lib/access";
 import { requireStaff } from "@/lib/auth";
 import { countUnread, getRunningTimer } from "@/lib/data";
+import { countNewLeads } from "@/lib/sales-data";
 import { taskHref } from "@/lib/urls";
 import { getWorkspace } from "@/lib/workspace";
 
@@ -26,13 +27,13 @@ async function Brand() {
 
 async function Navigation() {
   const user = await requireStaff();
-  const unread = await countUnread(user.id);
-  return <SideNav admin={isAdmin(user.role)} unread={unread} />;
+  const [unread, newLeads] = await Promise.all([countUnread(user.id), countNewLeads(user)]);
+  return <SideNav admin={isAdmin(user.role)} sales={canUseSales(user)} unread={unread} newLeads={newLeads} />;
 }
 
 async function MobileNavigation() {
   const user = await requireStaff();
-  return <MobileNav admin={isAdmin(user.role)} />;
+  return <MobileNav admin={isAdmin(user.role)} sales={canUseSales(user)} />;
 }
 
 /** Right side of the top bar: running timer and the signed-in person. */
@@ -70,8 +71,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           <input
             name="q"
             type="search"
-            aria-label="Search tasks, projects and clients"
-            placeholder="Search tasks, projects, clients"
+            aria-label="Search tasks, projects, clients and deals"
+            placeholder="Search tasks, projects, clients, deals"
             className="h-8 w-full rounded-lg border border-white/15 bg-white/10 pl-8 pr-3 text-white placeholder:text-white/55 focus:border-brand focus:outline-none"
           />
         </Form>

@@ -13,6 +13,7 @@ import { priorityEnum, type Priority } from "@/db/schema";
 import { requireStaff } from "@/lib/auth";
 import { getProject, getProjectMeta, getProjectTrackedMinutes, listStaff, listTasks } from "@/lib/data";
 import { formatMinutes } from "@/lib/format";
+import { formatMoney } from "@/lib/money";
 import {
   PROJECT_VIEWS,
   isUuid,
@@ -21,7 +22,7 @@ import {
   type ProjectView,
   type SearchParams,
 } from "@/lib/urls";
-import { getToday } from "@/lib/workspace";
+import { getToday, getWorkspace } from "@/lib/workspace";
 
 export const metadata: Metadata = { title: "Project" };
 
@@ -67,6 +68,7 @@ export default async function ProjectPage({
   const done = tasks.filter((t) => t.done).length;
   const filtered = Boolean(query.assignee || query.priority || query.list || query.q);
   const overBudget = project.budgetMinutes !== null && tracked > project.budgetMinutes;
+  const currency = (await getWorkspace())?.currency ?? "USD";
 
   return (
     <>
@@ -101,6 +103,9 @@ export default async function ProjectPage({
               {formatMinutes(tracked)} tracked
               {project.budgetMinutes !== null ? ` of ${formatMinutes(project.budgetMinutes)} budget` : ""}
             </span>
+            {project.contractValue !== null ? (
+              <span className="tabular text-muted">Contract value {formatMoney(project.contractValue, currency)}</span>
+            ) : null}
             {project.clientVisible ? <span className="chip bg-brand-soft text-ink">Shared with client</span> : null}
           </div>
         </div>

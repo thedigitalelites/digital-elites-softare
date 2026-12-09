@@ -14,6 +14,7 @@ import {
   homeFor,
   requireUser,
 } from "@/lib/auth";
+import { isUniqueViolation } from "@/lib/db-errors";
 import { fail, firstIssue, formValues, zEmail, zName, type FormState } from "@/lib/forms";
 import { isValidTimeZone } from "@/lib/format";
 import { dummyHash, hashPassword, passwordProblem, verifyPassword } from "@/lib/password";
@@ -65,7 +66,7 @@ export async function setupAction(_prev: FormState, formData: FormData): Promise
       return owner.id;
     });
   } catch (err) {
-    if (err instanceof SetupAlreadyDone || (err as { code?: string }).code === "23505") {
+    if (err instanceof SetupAlreadyDone || isUniqueViolation(err)) {
       return fail("Setup is already complete. Sign in instead.");
     }
     throw err;
