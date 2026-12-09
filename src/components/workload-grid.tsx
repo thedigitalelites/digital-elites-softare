@@ -193,7 +193,7 @@ function CapacityInput({ userId, weekly, name }: { userId: string; weekly: numbe
   const { result, run } = useServerAction();
   const hours = String(Math.round((weekly / 60) * 10) / 10);
   return (
-    <span className="mt-0.5 flex items-center gap-1 text-[0.86rem] text-muted">
+    <span className="mt-0.5 flex items-center gap-1 whitespace-nowrap text-[0.86rem] font-normal text-muted">
       <input
         aria-label={`Hours ${name} can take on in a week`}
         className="input h-7 w-14 px-1.5"

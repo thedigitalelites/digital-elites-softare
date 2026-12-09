@@ -123,22 +123,24 @@ export function MentionTextarea({
         onBlur={() => setTimeout(() => setQuery(null), 150)}
       />
       {matches.length > 0 ? (
-        <ul role="listbox" aria-label="People to mention" className="absolute left-0 z-30 mt-1 w-64 overflow-hidden rounded-lg border border-line-strong bg-surface shadow-lg">
+        <div role="listbox" aria-label="People to mention" className="absolute left-0 z-30 mt-1 w-64 overflow-hidden rounded-lg border border-line-strong bg-surface shadow-lg">
           {matches.map((person, index) => (
-            <li key={person.id} role="option" aria-selected={index === active}>
-              <button
-                type="button"
-                className={`block w-full px-3 py-1.5 text-left font-semibold ${index === active ? "bg-brand-soft text-ink" : "text-body hover:bg-subtle"}`}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  choose(person);
-                }}
-              >
-                {person.name}
-              </button>
-            </li>
+            <button
+              key={person.id}
+              type="button"
+              role="option"
+              aria-selected={index === active}
+              tabIndex={-1}
+              className={`block w-full px-3 py-1.5 text-left font-semibold ${index === active ? "bg-brand-soft text-ink" : "text-body hover:bg-subtle"}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                choose(person);
+              }}
+            >
+              {person.name}
+            </button>
           ))}
-        </ul>
+        </div>
       ) : null}
     </div>
   );
@@ -239,7 +241,24 @@ export type ChecklistLine = { id: string; title: string; done: boolean; assignee
 export function Checklist({ taskId, items, staff, qa = false, canTick = true }: { taskId: string; items: ChecklistLine[]; staff: Person[]; qa?: boolean; canTick?: boolean }) {
   const [title, setTitle] = useState("");
   const { pending, result, run } = useServerAction();
-  const done = items.filter((i) => i.done).length;
+  // A tick shows at once and is confirmed by the server; a refusal puts it back.
+  const [ticked, setTicked] = useState<Record<string, boolean>>({});
+  const stamp = items.map((i) => `${i.id}:${i.done}`).join(",");
+  const [seen, setSeen] = useState(stamp);
+  if (seen !== stamp) {
+    setSeen(stamp);
+    setTicked({});
+  }
+  const isDone = (item: ChecklistLine) => ticked[item.id] ?? item.done;
+  const done = items.filter(isDone).length;
+  const tick = (item: ChecklistLine, value: boolean) => {
+    setTicked((now) => ({ ...now, [item.id]: value }));
+    run(async () => {
+      const outcome = await updateChecklistItemAction(item.id, { done: value }, taskId);
+      if (outcome.error) setTicked((now) => ({ ...now, [item.id]: item.done }));
+      return outcome;
+    });
+  };
 
   return (
     <div data-checklist={qa ? "qa" : "item"}>
@@ -250,16 +269,10 @@ export function Checklist({ taskId, items, staff, qa = false, canTick = true }: 
       ) : null}
       <ul>
         {items.map((item) => (
-          <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line py-1.5" data-line-done={item.done}>
+          <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line py-1.5" data-line-done={isDone(item)}>
             <label className="flex min-w-0 flex-1 items-center gap-2">
-              <input
-                type="checkbox"
-                className="checkbox"
-                checked={item.done}
-                disabled={!canTick || pending}
-                onChange={(e) => run(() => updateChecklistItemAction(item.id, { done: e.target.checked }, taskId))}
-              />
-              <span className={item.done ? "text-muted line-through" : "text-ink"}>{item.title}</span>
+              <input type="checkbox" className="checkbox" checked={isDone(item)} disabled={!canTick || pending} onChange={(e) => tick(item, e.target.checked)} />
+              <span className={isDone(item) ? "text-muted line-through" : "text-ink"}>{item.title}</span>
             </label>
             {qa ? null : (
               <>

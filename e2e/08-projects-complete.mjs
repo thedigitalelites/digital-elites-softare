@@ -98,7 +98,7 @@ async function main() {
   await priya.getByText("Create a project", { exact: true }).click();
   await priya.getByLabel("Project name").fill("Northwind SEO");
   check("the key is suggested from the name", (await priya.getByLabel("Key", { exact: true }).inputValue()) === "NS");
-  await priya.getByLabel("Folder").selectOption({ label: "Client Delivery" });
+  await priya.locator("#project-folder").selectOption({ label: "Client Delivery" });
   const options = await priya.locator("#project-template option").allInnerTexts();
   check("the nine service templates are offered", ["Website build", "Monthly SEO retainer", "Technical SEO audit", "Google Ads monthly", "Social media monthly", "Client onboarding", "Client offboarding", "Employee onboarding", "Employee offboarding"].every((name) => options.includes(name)), options.join(", "));
   await priya.locator("#project-template").selectOption({ label: "Monthly SEO retainer" });
@@ -192,7 +192,7 @@ async function main() {
   check("the person who did the work sends it for QA", /Saved/.test(message), message);
   const sent = await one("select reviewer_id, qa_cycle, (select count(*)::int from task_checklist_items where task_id = $1 and kind = 'qa') as lines from tasks where id = $1", [health.id]);
   check("the reviewer is the project lead, and the SEO checklist is attached", sent.reviewer_id === priyaId && sent.qa_cycle === 1 && sent.lines === 5, JSON.stringify(sent));
-  const asked = await one("select title from notifications where user_id = $1 and event = 'approval_needed' order by created_at desc limit 1", [priyaId]);
+  const asked = await one("select title from notifications where user_id = $1 and kind = 'approval_needed' order by created_at desc limit 1", [priyaId]);
   check("the reviewer is told", /NS-2 is ready for your QA review/.test(asked?.title ?? ""), asked?.title);
   await go(aisha, `/projects/${seoId}?task=${health.id}`);
   check("the person who did the work sees the checklist but cannot tick it or decide", (await panel(aisha).locator('[data-checklist="qa"] input[type=checkbox]').count()) === 5 && (await panel(aisha).locator('[data-checklist="qa"] input[type=checkbox]:not([disabled])').count()) === 0 && (await panel(aisha).locator("[data-qa-review]").count()) === 0);
@@ -210,7 +210,7 @@ async function main() {
   await review.getByRole("button", { name: "Request changes" }).click();
   check("the reviewer can ask for changes, with a comment", await seen(panel(priya).locator("[data-qa-history]").getByText("The crawl list misses the blog section.")));
   check("the task moves to Changes needed", (await one("select s.name from tasks t join statuses s on s.id = t.status_id where t.id = $1", [health.id])).name === "Changes needed");
-  const told = await one("select title from notifications where user_id = $1 and event = 'approval_decided' order by created_at desc limit 1", [aishaId]);
+  const told = await one("select title from notifications where user_id = $1 and kind = 'approval_decided' order by created_at desc limit 1", [aishaId]);
   check("the assignee is told", /QA asked for changes on NS-2/.test(told?.title ?? ""), told?.title);
   // Round two: sent again, every line ticked, approved.
   await go(aisha, `/projects/${seoId}?task=${health.id}`);
@@ -447,7 +447,7 @@ async function main() {
   check("choosing one writes the full name", /@Aisha Bello $/.test(await comment.inputValue()), await comment.inputValue());
   await panel(priya).getByRole("button", { name: "Post comment" }).click();
   check("the mention is shown as a chip in the comment", await seen(panel(priya).locator(`[data-mention="${aishaId}"]`)));
-  const mention = await until(async () => one("select title from notifications where user_id = $1 and event = 'mentioned' order by created_at desc limit 1", [aishaId]));
+  const mention = await until(async () => one("select title from notifications where user_id = $1 and kind = 'mentioned' order by created_at desc limit 1", [aishaId]));
   check("the person mentioned is notified", /Priya Raman mentioned you on WEB-\d+/.test(mention?.title ?? ""), mention?.title);
 
   await panel(priya).locator("[data-description]").getByRole("button", { name: "Add a description" }).click();
@@ -481,12 +481,12 @@ async function main() {
   await panel(priya).getByLabel("Type", { exact: true }).selectOption({ label: "Bug" });
   await priya.waitForLoadState("networkidle");
   await go(priya, `/projects/${web.id}?tag=monitoring`);
-  check("views can be narrowed to a tag", (await priya.getByRole("link", { name: "Check the uptime report" }).count()) === 1 && (await priya.locator("main ul li a").count()) >= 1);
+  check("views can be narrowed to a tag", (await priya.locator(`main a[href*="task=${sample.id}"]`).count()) >= 1 && (await priya.getByRole("link", { name: "Homepage design" }).count()) === 0);
   // A comment from someone else reaches the watcher.
   await go(aisha, `/projects/${web.id}?task=${sample.id}`);
   await panel(aisha).getByLabel("Comment", { exact: true }).fill("Looks fine this month.");
   await panel(aisha).getByRole("button", { name: "Post comment" }).click();
-  const watched = await until(async () => one("select title from notifications where user_id = $1 and event = 'comment' and title like 'Aisha Bello commented%' order by created_at desc limit 1", [priyaId]));
+  const watched = await until(async () => one("select title from notifications where user_id = $1 and kind = 'comment' and title like 'Aisha Bello commented%' order by created_at desc limit 1", [priyaId]));
   check("a watcher is told about new comments", Boolean(watched), watched?.title);
 
   // The client's own title, and tasks hidden until shared.
@@ -508,14 +508,15 @@ async function main() {
   await panel(priya).getByRole("button", { name: "Archive", exact: true }).click();
   await until(async () => (await one("select archived_at from tasks where id = $1", [sample.id])).archived_at !== null);
   await go(priya, `/projects/${web.id}`);
-  check("an archived task leaves the views", (await priya.getByRole("link", { name: "Check the uptime report" }).count()) === 0);
+  const inViews = (page) => page.locator(`main a[href*="task=${sample.id}"]`).count();
+  check("an archived task leaves the views", (await inViews(priya)) === 0);
   await go(client, `/portal/projects/${web.id}`);
   check("and the client portal", (await client.getByText("Monthly uptime check").count()) === 0);
   await go(priya, `/projects/${web.id}/settings`);
   await priya.locator("[data-archived-tasks]").getByRole("button", { name: "Restore" }).first().click();
   await until(async () => (await one("select archived_at from tasks where id = $1", [sample.id])).archived_at === null);
   await go(priya, `/projects/${web.id}`);
-  check("and comes back when restored from the project's settings", (await priya.getByRole("link", { name: "Check the uptime report" }).count()) >= 1);
+  check("and comes back when restored from the project's settings", (await inViews(priya)) >= 1);
 
   // A private project: only its team, its lead and admins.
   await go(priya, `/projects/${seoId}/settings`);
@@ -549,12 +550,12 @@ async function main() {
   await db.query("insert into time_entries (user_id, project_id, work_date, started_at, ended_at, minutes) values ($1, $2, $3, now() - interval '9 hours', now() - interval '1 hour', $4)", [aishaId, web.id, TODAY, Math.max(0, 500 - tracked)]);
   await db.query("insert into time_entries (user_id, project_id, work_date, started_at, minutes) values ($1, $2, $3, now() - interval '5 hours', 0) on conflict do nothing", [aishaId, web.id, TODAY]);
   const alerts = worker("time_alerts");
-  const budget = await one("select title from notifications where event = 'budget_alert' order by created_at desc limit 1");
+  const budget = await one("select title from notifications where kind = 'budget_alert' order by created_at desc limit 1");
   check("the project lead is told when 80% of the hours are used", alerts.status === 0 && /has used 80% of its hours/.test(budget?.title ?? ""), `${budget?.title} ${alerts.stderr.slice(0, 200)}`);
-  const timer = await one("select title from notifications where event = 'timer_running' and user_id = $1 order by created_at desc limit 1", [aishaId]);
+  const timer = await one("select title from notifications where kind = 'timer_running' and user_id = $1 order by created_at desc limit 1", [aishaId]);
   check("a timer left running for four hours earns one reminder", /Your timer has been running for 4 hours/.test(timer?.title ?? ""), timer?.title);
   worker("time_alerts");
-  check("neither is sent twice", (await one("select count(*)::int as n from notifications where event in ('budget_alert', 'timer_running')")).n === 2);
+  check("neither is sent twice", (await one("select count(*)::int as n from notifications where kind in ('budget_alert', 'timer_running')")).n === 2);
 
   clickup.close();
   await db.end();

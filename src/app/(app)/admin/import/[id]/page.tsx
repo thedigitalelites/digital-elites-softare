@@ -147,7 +147,7 @@ export default async function ImportDetailPage({ params }: { params: Promise<{ i
               {plan.projects.map((project) => (
                 <tr key={project.ref}>
                   <td>
-                    <span className="font-bold text-ink">{project.name}</span>
+                    <span className="font-bold text-ink">{project.name}</span>{" "}
                     {project.exists ? <span className="chip ml-2">Already here: new tasks join it</span> : <span className="tabular ml-2 font-semibold text-muted">{project.key}</span>}
                   </td>
                   <td>{project.folder}</td>
