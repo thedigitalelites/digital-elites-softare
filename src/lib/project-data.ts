@@ -7,6 +7,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
+  comments,
   automations,
   clients,
   customFields,
@@ -159,6 +160,58 @@ export async function listQaQueue(user: SessionUser) {
     .limit(300);
 }
 
+// My Work ---------------------------------------------------------------------
+
+/** Where someone has @mentioned this person lately: in comments, and in the descriptions of open tasks. */
+export async function listMyMentions(user: SessionUser, sinceDays = 14) {
+  const me = sql`${JSON.stringify([user.id])}::jsonb`;
+  const [inComments, inDescriptions] = await Promise.all([
+    db
+      .select({
+        key: comments.id,
+        taskId: tasks.id,
+        number: tasks.number,
+        title: tasks.title,
+        projectId: projects.id,
+        projectKey: projects.key,
+        by: users.name,
+        text: comments.body,
+        at: comments.createdAt,
+      })
+      .from(comments)
+      .innerJoin(tasks, eq(comments.taskId, tasks.id))
+      .innerJoin(projects, eq(tasks.projectId, projects.id))
+      .leftJoin(users, eq(comments.authorId, users.id))
+      .where(
+        and(
+          sql`${comments.mentions} @> ${me}`,
+          sql`${comments.createdAt} >= now() - make_interval(days => ${sinceDays})`,
+          isNull(tasks.archivedAt),
+          isNull(projects.archivedAt),
+          visibleProjectSql(user),
+        ),
+      )
+      .orderBy(desc(comments.createdAt))
+      .limit(20),
+    db
+      .select({ key: tasks.id, taskId: tasks.id, number: tasks.number, title: tasks.title, projectId: projects.id, projectKey: projects.key, at: tasks.updatedAt })
+      .from(tasks)
+      .innerJoin(projects, eq(tasks.projectId, projects.id))
+      .where(and(sql`${tasks.mentions} @> ${me}`, isNull(tasks.completedAt), isNull(tasks.archivedAt), isNull(projects.archivedAt), visibleProjectSql(user)))
+      .orderBy(desc(tasks.updatedAt))
+      .limit(20),
+  ]);
+  return [
+    ...inComments.map((c) => ({ ...c, where: "comment" as const, by: c.by ?? "Someone who has left" })),
+    ...inDescriptions.map((d) => ({ ...d, where: "description" as const, by: null, text: null })),
+  ].sort((a, b) => b.at.getTime() - a.at.getTime());
+}
+
+/** Tasks waiting for this person's QA review. */
+export async function listMyReviews(user: SessionUser) {
+  return (await listQaQueue(user)).filter((task) => task.reviewerId === user.id);
+}
+
 /** First-pass approval and rework per person, from the reviews since a date. */
 export async function getQaReport(user: SessionUser, since: string) {
   const [rows, people] = await Promise.all([
@@ -211,6 +264,18 @@ export async function listTaskTypes() {
 
 export async function listTags() {
   return db.select({ id: tags.id, name: tags.name, color: tags.color }).from(tags).orderBy(asc(tags.name));
+}
+
+/** The names of the tags in use on a project's tasks, for the filter bar. */
+export async function listProjectTagNames(projectId: string): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ name: tags.name })
+    .from(taskTags)
+    .innerJoin(tags, eq(taskTags.tagId, tags.id))
+    .innerJoin(tasks, eq(taskTags.taskId, tasks.id))
+    .where(and(eq(tasks.projectId, projectId), isNull(tasks.archivedAt)))
+    .orderBy(asc(tags.name));
+  return rows.map((r) => r.name);
 }
 
 export async function listSavedViews(user: SessionUser, projectId: string) {

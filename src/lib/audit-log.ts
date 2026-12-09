@@ -22,6 +22,7 @@ export type AuditInput = {
     | "user"
     | "workspace"
     | "time_entry"
+    | "timesheet"
     | "session"
     | "deal"
     | "lead"

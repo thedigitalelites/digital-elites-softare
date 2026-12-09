@@ -32,7 +32,7 @@ export type NavAccess = {
 };
 
 const HOME: NavItem = { href: "/", label: "Home", icon: House, exact: true };
-const MY_TASKS: NavItem = { href: "/my-tasks", label: "My tasks", icon: ListTodo };
+const MY_TASKS: NavItem = { href: "/my-tasks", label: "My Work", icon: ListTodo };
 const PROJECTS: NavItem = { href: "/projects", label: "Projects", icon: FolderKanban };
 const CLIENTS: NavItem = { href: "/clients", label: "Clients", icon: Building2 };
 const TIMESHEET: NavItem = { href: "/timesheet", label: "Timesheet", icon: Clock };

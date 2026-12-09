@@ -531,6 +531,9 @@ function TriggerEditor({ trigger, onChange, options }: { trigger: Trigger; onCha
 
       {trigger.kind === "form_submitted" ? <p className="text-muted">Runs for each enquiry sent through the public enquiry form. The new lead is the record, and what was typed is available as incoming data.</p> : null}
       {trigger.kind === "payment_received" ? <p className="text-muted">Runs each time a payment is recorded on an invoice. The invoice is the record.</p> : null}
+      {trigger.kind === "list_completed" ? (
+        <p className="text-muted">Runs when the last open task of a list is closed. That task is the record, so its list and project can be named in the steps. Subtasks and archived tasks do not count.</p>
+      ) : null}
 
       {trigger.kind === "webhook_received" ? (
         options.sources.length > 0 ? (

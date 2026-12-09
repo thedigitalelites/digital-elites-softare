@@ -80,8 +80,9 @@ const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, `${name}.p
   await panel.getByLabel("Estimate").fill("6h");
   await panel.getByLabel("Estimate").press("Enter");
   await page.waitForTimeout(600);
-  await panel.getByLabel("Description").fill("Hero with booking button, services, reviews.");
-  await panel.getByLabel("Description").blur();
+  await panel.getByRole("button", { name: "Add a description" }).click();
+  await panel.getByLabel("Description", { exact: true }).fill("Hero with booking button, services, reviews.");
+  await panel.getByRole("button", { name: "Save description" }).click();
   await page.waitForTimeout(600);
   await panel.locator("summary", { hasText: "Nobody yet" }).click();
   await panel.getByRole("checkbox", { name: /Demo Owner/ }).check();

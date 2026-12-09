@@ -9,12 +9,15 @@ import { ListView } from "@/components/list-view";
 import { TableView } from "@/components/table-view";
 import { FilterBar } from "@/components/task-controls";
 import { TaskPanel } from "@/components/task-panel";
+import { ViewOptions } from "@/components/view-options";
 import { DueDate, Editable, Progress, ProjectStatusPill } from "@/components/ui";
 import { priorityEnum, type Priority } from "@/db/schema";
 import { requireCan } from "@/lib/auth";
 import { getProject, getProjectMeta, getProjectTrackedMinutes, listStaff, listTasks } from "@/lib/data";
 import { formatMinutes } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
+import { listProjectTagNames, listSavedViews, listTaskTypes } from "@/lib/project-data";
+import { readColumns, readGroup, readSort } from "@/lib/task-views";
 import {
   PROJECT_VIEWS,
   isUuid,
@@ -54,11 +57,14 @@ export default async function ProjectPage({
   const view: ProjectView = PROJECT_VIEWS.includes(query.view as ProjectView) ? (query.view as ProjectView) : "list";
   const listId = isUuid(query.list) ? query.list : null;
 
-  const [meta, staff, { today, weekStartsOn }, tracked, tasks] = await Promise.all([
+  const [meta, staff, { today, weekStartsOn }, tracked, types, savedViews, tagNames, tasks] = await Promise.all([
     getProjectMeta(id),
     listStaff(),
     getToday(),
     getProjectTrackedMinutes(id),
+    listTaskTypes(),
+    listSavedViews(user, id),
+    listProjectTagNames(id),
     listTasks(id, {
       assigneeId: isUuid(query.assignee) ? query.assignee : undefined,
       priority: priorityEnum.enumValues.includes(query.priority as Priority) ? (query.priority as Priority) : undefined,
@@ -76,6 +82,7 @@ export default async function ProjectPage({
   const overBudget = project.budgetMinutes !== null && tracked > project.budgetMinutes;
   const currency = (await getWorkspace())?.currency ?? "USD";
   const canEdit = can(user, "projects", "edit");
+  const typeNames = types.map((t) => ({ id: t.id, name: t.name, color: t.color }));
 
   return (
     <>
@@ -153,19 +160,56 @@ export default async function ProjectPage({
           })}
         </nav>
         <div className="pb-2">
-          <FilterBar projectId={id} query={query} staff={staff} lists={lists} currentUserId={user.id} />
+          <FilterBar projectId={id} query={query} staff={staff} lists={lists} types={typeNames} tags={tagNames} currentUserId={user.id} />
         </div>
+      </div>
+
+      <div className="mb-4 flex justify-end">
+        <ViewOptions
+          projectId={id}
+          query={query}
+          view={view}
+          savedViews={savedViews}
+          currentUserId={user.id}
+          canShare={canEdit}
+          canRemoveAny={can(user, "projects", "delete")}
+        />
       </div>
 
       <Editable when={canEdit}>
         {view === "list" ? (
-          <ListView projectId={id} projectKey={project.key} statuses={statuses} tasks={tasks} query={query} today={today} listId={listId} />
+          <ListView
+            projectId={id}
+            projectKey={project.key}
+            statuses={statuses}
+            lists={lists}
+            types={typeNames}
+            tasks={tasks}
+            query={query}
+            today={today}
+            listId={listId}
+            group={readGroup(query.group)}
+            sort={readSort(query.sort)}
+          />
         ) : null}
         {view === "board" ? (
           <Board projectId={id} projectKey={project.key} statuses={statuses} tasks={tasks} query={query} today={today} listId={listId} readOnly={!canEdit} />
         ) : null}
         {view === "table" ? (
-          <TableView projectId={id} projectKey={project.key} statuses={statuses} lists={lists} tasks={tasks} query={query} today={today} />
+          <TableView
+            projectId={id}
+            projectKey={project.key}
+            statuses={statuses}
+            lists={lists}
+            types={typeNames}
+            staff={staff}
+            tasks={tasks}
+            query={query}
+            today={today}
+            sort={readSort(query.sort)}
+            columns={readColumns(query.cols)}
+            readOnly={!canEdit || project.archivedAt !== null}
+          />
         ) : null}
         {view === "calendar" ? (
           <CalendarView projectId={id} statuses={statuses} tasks={tasks} query={query} today={today} weekStartsOn={weekStartsOn} />

@@ -12,6 +12,7 @@ import { isUniqueViolation } from "@/lib/db-errors";
 import { fail, firstIssue, formValues, zId, zName, type FormState } from "@/lib/forms";
 import { isIsoDate } from "@/lib/format";
 import { setTaskArchived } from "@/lib/ops/task-extras";
+import { canSeePrivateProject } from "@/lib/project-data";
 import { activeStaff, setTaskAssignees, updateTask, type TaskChange } from "@/lib/ops/tasks";
 import { getToday } from "@/lib/workspace";
 
@@ -111,6 +112,9 @@ export async function saveViewAction(projectId: string, name: string, params: st
   const parsed = zName("View name", 60).safeParse(name);
   if (!idOk(projectId)) return fail(gone);
   if (!parsed.success) return fail(firstIssue(parsed.error));
+  // A view is saved on a project the person can open: a private project they are not on does not exist for them.
+  const [project] = await db.select({ id: projects.id, isPrivate: projects.isPrivate, leadId: projects.leadId }).from(projects).where(eq(projects.id, projectId)).limit(1);
+  if (!project || !(await canSeePrivateProject(user, project))) return fail(gone);
   // Only the settings of a view are kept: never an open task or anything else in the address.
   const kept = new URLSearchParams();
   for (const [key, value] of new URLSearchParams(params)) if (VIEW_PARAMS.includes(key) && value.length <= 200) kept.set(key, value);
@@ -126,6 +130,8 @@ export async function deleteViewAction(viewId: string): Promise<FormState> {
   if (!idOk(viewId)) return fail("That view no longer exists.");
   const [view] = await db.select().from(savedViews).where(eq(savedViews.id, viewId)).limit(1);
   if (!view) return fail("That view no longer exists.");
+  const [home] = await db.select({ id: projects.id, isPrivate: projects.isPrivate, leadId: projects.leadId }).from(projects).where(eq(projects.id, view.projectId)).limit(1);
+  if (!home || !(await canSeePrivateProject(user, home))) return fail("That view no longer exists.");
   if (view.ownerId !== user.id && !can(user, "projects", "delete")) return fail("Only the person who saved a view, or a project lead, can remove it.");
   await db.delete(savedViews).where(eq(savedViews.id, viewId));
   refresh();

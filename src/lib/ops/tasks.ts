@@ -24,7 +24,7 @@ import {
   type Recurrence,
   type StatusCategory,
 } from "@/db/schema";
-import { writeAudit, type Origin } from "../audit-log";
+import { emitEvent, writeAudit, type Origin } from "../audit-log";
 import { formatDate, formatMinutes } from "../format";
 import { notify } from "../notify";
 import { creationDay, describeRecurrence, nextDates } from "../recurrence";
@@ -570,6 +570,21 @@ export async function updateTask(
       if (sendToReview.reviewerId) {
         await notify(
           { userIds: [sendToReview.reviewerId], actorId: actor.id, event: "approval_needed", module: "projects", title: `${ref} is ready for your QA review: ${task.title}`, link },
+          tx,
+        );
+      }
+    }
+    // Closing the last open task of a list is an event of its own, for automations.
+    const listId = set.listId !== undefined ? set.listId : task.listId;
+    if (closing && listId && !task.parentId) {
+      const [open] = await tx
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(and(eq(tasks.listId, listId), isNull(tasks.parentId), isNull(tasks.completedAt), isNull(tasks.archivedAt)))
+        .limit(1);
+      if (!open) {
+        await emitEvent(
+          { type: "list.completed", entityType: "task", entityId: task.id, actorId: actor.id, payload: { summary: `${ref} was the last open task in its list` }, origin: actor.origin },
           tx,
         );
       }

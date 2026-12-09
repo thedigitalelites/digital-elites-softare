@@ -442,7 +442,7 @@ async function main() {
   const comment = panel(priya).getByLabel("Comment", { exact: true });
   await comment.fill("Can you take a look ");
   await comment.pressSequentially("@Ais");
-  check("typing @ offers the team's names", await seen(panel(priya).getByRole("option", { name: "Aisha Bello" })));
+  check("typing @ offers the team's names", await seen(panel(priya).getByRole("listbox", { name: "People to mention" }).getByRole("option", { name: "Aisha Bello" })));
   await comment.press("Enter");
   check("choosing one writes the full name", /@Aisha Bello $/.test(await comment.inputValue()), await comment.inputValue());
   await panel(priya).getByRole("button", { name: "Post comment" }).click();

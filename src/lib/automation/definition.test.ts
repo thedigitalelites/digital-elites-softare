@@ -155,6 +155,8 @@ describe("which events set off which triggers", () => {
   it("matches forms, payments and the right incoming webhook", () => {
     expect(matches({ kind: "form_submitted" }, event("form.submitted"))).toBe(true);
     expect(matches({ kind: "payment_received" }, event("payment.received"))).toBe(true);
+    expect(matches({ kind: "list_completed" }, event("list.completed"))).toBe(true);
+    expect(matches({ kind: "list_completed" }, event("task.updated"))).toBe(false);
     expect(matches({ kind: "webhook_received", sourceId: ID }, event("webhook.received", undefined, ID))).toBe(true);
     expect(matches({ kind: "webhook_received", sourceId: ID }, event("webhook.received", undefined, ID2))).toBe(false);
   });
@@ -170,6 +172,7 @@ describe("what a trigger hands to the steps", () => {
     expect(triggerEntity(overdue.trigger)).toBe("task");
     expect(triggerNamespaces(overdue.trigger)).toEqual(["task", "project", "client"]);
     expect(triggerEntity({ kind: "payment_received" })).toBe("invoice");
+    expect(triggerEntity({ kind: "list_completed" })).toBe("task");
     expect(triggerNamespaces({ kind: "payment_received" })).toEqual(["payment", "invoice", "client", "project"]);
     expect(triggerNamespaces({ kind: "webhook_received", sourceId: ID })).toEqual(["payload"]);
     expect(triggerNamespaces({ kind: "form_submitted" })).toEqual(["lead", "payload"]);

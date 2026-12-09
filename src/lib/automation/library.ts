@@ -55,6 +55,17 @@ export const LIBRARY: LibraryEntry[] = [
     }),
   },
   {
+    key: "list_done",
+    name: "List finished",
+    description: "When the last open task in a list is closed, tell the project lead that the whole list is done.",
+    module: "projects",
+    build: () => ({
+      trigger: { kind: "list_completed" },
+      conditions: NO_CONDITIONS,
+      steps: [{ kind: "notify", to: [{ type: "project_lead" }], message: 'Every task in the list "{{task.list}}" of {{project.name}} is done. The last one closed was {{task.ref}} {{task.title}}.' }],
+    }),
+  },
+  {
     key: "task_qa",
     name: "Task ready for review",
     description: 'When a task moves to "In review", tell the project lead so it gets checked before the client sees it.',

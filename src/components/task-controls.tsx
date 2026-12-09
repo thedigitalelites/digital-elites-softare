@@ -100,12 +100,17 @@ export function FilterBar({
   query,
   staff,
   lists,
+  types = [],
+  tags = [],
   currentUserId,
 }: {
   projectId: string;
   query: ProjectQuery;
   staff: PersonLite[];
   lists: ListLite[];
+  types?: { id: string; name: string }[];
+  /** Tags in use on this project's tasks. */
+  tags?: string[];
   currentUserId: string;
 }) {
   const router = useRouter();
@@ -115,7 +120,7 @@ export function FilterBar({
     router.replace(projectHref(projectId, query, { [key]: value || null, task: null }), { scroll: false });
   }
 
-  const active = Boolean(query.assignee || query.priority || query.list || query.q);
+  const active = Boolean(query.assignee || query.priority || query.list || query.type || query.tag || query.q);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -163,6 +168,26 @@ export function FilterBar({
           ))}
         </select>
       ) : null}
+      {types.length > 0 ? (
+        <select aria-label="Filter by type" className="select h-8 w-auto" value={query.type ?? ""} onChange={(e) => set("type", e.target.value)}>
+          <option value="">Any type</option>
+          {types.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      {tags.length > 0 || query.tag ? (
+        <select aria-label="Filter by tag" className="select h-8 w-auto" value={query.tag ?? ""} onChange={(e) => set("tag", e.target.value)}>
+          <option value="">Any tag</option>
+          {[...new Set([...tags, ...(query.tag ? [query.tag] : [])])].map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      ) : null}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -187,7 +212,7 @@ export function FilterBar({
           className="btn btn-ghost btn-sm"
           onClick={() => {
             setText("");
-            router.replace(projectHref(projectId, { view: query.view, month: query.month }), { scroll: false });
+            router.replace(projectHref(projectId, { view: query.view, month: query.month, group: query.group, sort: query.sort, cols: query.cols }), { scroll: false });
           }}
         >
           Clear filters

@@ -134,7 +134,7 @@ const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2
 
   // Only what the External accountant role allows.
   const nav = (await noor.locator("aside").innerText()).replace(/\s+/g, " ");
-  check("the navigation shows Finance and Clients, and no Projects, Sales or Admin", /Invoices/.test(nav) && /Clients/.test(nav) && !/Projects|My tasks|Pipeline|Leads|Team|Roles|Audit log/.test(nav), nav);
+  check("the navigation shows Finance and Clients, and no Projects, Sales or Admin", /Invoices/.test(nav) && /Clients/.test(nav) && !/Projects|My Work|Pipeline|Leads|Team|Roles|Audit log/.test(nav), nav);
   for (const [label, p] of [["projects", "/projects"], ["the pipeline", "/sales"], ["contacts", "/sales/contacts"], ["the team page", "/admin/team"], ["roles", "/admin/roles"], ["the audit log", "/admin/audit"], ["email settings", "/admin/email"], ["backups", "/admin/system"], ["HR reports", "/people/reports"]]) {
     await noor.goto(BASE + p);
     check(`the accountant cannot open ${label}`, await notFound(noor));

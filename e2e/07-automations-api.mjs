@@ -157,7 +157,7 @@ async function main() {
   section('1. Admin builds "task overdue -> notify lead" with no code, and it runs');
 
   await go(priya, `/projects/${web.id}/settings`);
-  await priya.getByLabel("Project lead").selectOption({ label: "Aisha Bello" });
+  await priya.getByLabel("Project lead", { exact: true }).selectOption({ label: "Aisha Bello" });
   await priya.getByRole("button", { name: "Save project" }).click();
   check("a project can be given a lead", await seen(priya.locator(".alert-ok", { hasText: /saved/i })));
 

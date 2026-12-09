@@ -247,6 +247,7 @@ export const EVENT_TYPES = {
   "task.updated": { label: "Task changed", module: "projects", entity: "task" },
   "task.commented": { label: "Comment added to a task", module: "projects", entity: "task" },
   "task.deleted": { label: "Task deleted", module: "projects", entity: "project" },
+  "list.completed": { label: "Every task in a list done", module: "projects", entity: "task" },
   "project.created": { label: "Project created", module: "projects", entity: "project" },
   "project.updated": { label: "Project changed", module: "projects", entity: "project" },
   "client.created": { label: "Client or prospect added", module: "sales", entity: "client" },

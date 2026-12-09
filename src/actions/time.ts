@@ -10,6 +10,7 @@ import { audit } from "@/lib/audit";
 import { requireCan } from "@/lib/auth";
 import { fail, firstIssue, formValues, zCheckbox, zId, zOptionalId, zText, type FormState } from "@/lib/forms";
 import { formatMinutes, isIsoDate, parseDuration } from "@/lib/format";
+import { timeLockedReason } from "@/lib/timesheet-data";
 import { getToday } from "@/lib/workspace";
 
 const MAX_TIMER_MINUTES = 24 * 60;
@@ -59,7 +60,10 @@ export async function startTimerAction(target: { taskId?: string; projectId?: st
   const found = await resolveTarget(parsed.data.taskId ?? null, parsed.data.projectId ?? null);
   if (!found) return fail("That task could not be found.");
   if (found.archivedAt) return fail("This project is archived, so time cannot be tracked on it.");
-  const { today } = await getToday();
+  const { today, weekStartsOn } = await getToday();
+  // A week that is submitted or approved takes no new time.
+  const locked = await timeLockedReason(user.id, today, weekStartsOn, today);
+  if (locked) return fail(locked);
 
   await db.transaction(async (tx) => {
     await stopRunning(user.id, tx);
@@ -100,8 +104,10 @@ export async function logTimeAction(_prev: FormState, formData: FormData): Promi
   const { duration, workDate, note, billable } = parsed.data;
   const minutes = parseDuration(duration);
   if (minutes === null) return fail("Write the time like 1h 30m, 45m or 1.5.");
-  const { today } = await getToday();
+  const { today, weekStartsOn } = await getToday();
   if (workDate > today) return fail("Time cannot be logged for a future day.");
+  const locked = await timeLockedReason(user.id, workDate, weekStartsOn, today);
+  if (locked) return fail(locked);
 
   const found = await resolveTarget(parsed.data.taskId ?? null, parsed.data.projectId ?? null);
   if (!found) return fail("Choose a project to log the time against.");
@@ -141,6 +147,11 @@ export async function deleteTimeEntryAction(entryId: string): Promise<FormState>
   if (!canEditTimeEntry(user, entry)) return fail("You can only delete your own time.");
   // Time on an invoice, even a draft one, is what the client is being charged for.
   if (entry.invoiceId) return fail("This time is on an invoice, so it cannot be deleted. Void or delete the invoice first.");
+  {
+    const { today, weekStartsOn } = await getToday();
+    const locked = await timeLockedReason(entry.userId, entry.workDate, weekStartsOn, today);
+    if (locked) return fail(locked);
+  }
   await db.delete(timeEntries).where(eq(timeEntries.id, entryId));
   await audit({
     actorId: user.id,

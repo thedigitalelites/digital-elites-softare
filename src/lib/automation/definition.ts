@@ -22,6 +22,7 @@ export const TRIGGER_KINDS = {
   date_reached: "A date is reached",
   form_submitted: "The enquiry form is submitted",
   payment_received: "A payment is received",
+  list_completed: "Every task in a list is done",
   webhook_received: "An incoming webhook arrives",
   schedule: "On a schedule",
 } as const;
@@ -42,6 +43,7 @@ const zTrigger = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("form_submitted") }),
   z.object({ kind: z.literal("payment_received") }),
+  z.object({ kind: z.literal("list_completed") }),
   z.object({ kind: z.literal("webhook_received"), sourceId: zUuid }),
   z.object({
     kind: z.literal("schedule"),
@@ -59,6 +61,8 @@ export function triggerEntity(trigger: Trigger): EntityKey | null {
   if ("entity" in trigger) return trigger.entity;
   if (trigger.kind === "form_submitted") return "lead";
   if (trigger.kind === "payment_received") return "invoice";
+  // The task that was closed last. Its list and project are what the steps usually name.
+  if (trigger.kind === "list_completed") return "task";
   return null;
 }
 
@@ -336,6 +340,8 @@ export function matches(trigger: Trigger, event: EventLike): boolean {
       return type === "form.submitted";
     case "payment_received":
       return type === "payment.received";
+    case "list_completed":
+      return type === "list.completed";
     case "webhook_received":
       return type === "webhook.received" && event.entityId === trigger.sourceId;
     default:
@@ -378,6 +384,8 @@ export function describeTrigger(trigger: Trigger, names: { source?: (id: string)
       return "When the enquiry form is submitted";
     case "payment_received":
       return "When a payment is received";
+    case "list_completed":
+      return "When every task in a list is done";
     case "webhook_received":
       return `When the incoming webhook "${names.source?.(trigger.sourceId) ?? "(removed)"}" receives data`;
     case "schedule":

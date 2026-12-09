@@ -5,12 +5,15 @@ import Link from "next/link";
 import { deleteTimeEntryAction } from "@/actions/time";
 import { ConfirmButton } from "@/components/forms";
 import { LogTimeForm } from "@/components/task-controls";
+import { TimesheetStatus } from "@/components/timesheet-forms";
 import { Editable, EmptyState, PageHeader } from "@/components/ui";
 import { can } from "@/lib/access";
 import { requireCan } from "@/lib/auth";
 import { getTimesheet, listProjects, listStaff } from "@/lib/data";
 import { addDays, formatDate, formatMinutes, formatWeekday, isIsoDate, startOfWeek, weekDates } from "@/lib/format";
 import { isUuid, one, taskHref, type SearchParams } from "@/lib/urls";
+import { approvesTimesheets, getSheetView, listSheetsToApprove } from "@/lib/timesheet-data";
+import { isSheetStatus, sheetLocked } from "@/lib/timesheets";
 import { getToday } from "@/lib/workspace";
 
 export const metadata: Metadata = { title: "Timesheet" };
@@ -30,11 +33,15 @@ export default async function TimesheetPage({ searchParams }: { searchParams: Pr
   const personId = admin && isUuid(requestedUser) ? requestedUser : user.id;
   const own = personId === user.id;
 
-  const [entries, staff, projects] = await Promise.all([
+  const [entries, staff, projects, sheetRow, waiting] = await Promise.all([
     getTimesheet(personId, weekStart),
     admin ? listStaff() : Promise.resolve([]),
     own ? listProjects(user) : Promise.resolve([]),
+    getSheetView(personId, weekStart),
+    listSheetsToApprove(user),
   ]);
+  const sheet = sheetRow && isSheetStatus(sheetRow.status) ? { id: sheetRow.id, status: sheetRow.status, note: sheetRow.note, decidedByName: sheetRow.decidedByName } : null;
+  const locked = sheetLocked(sheet?.status);
 
   const days = weekDates(weekStart);
   const rows = new Map<string, Row>();
@@ -100,6 +107,34 @@ export default async function TimesheetPage({ searchParams }: { searchParams: Pr
         </Form>
       ) : null}
 
+      {waiting.length > 0 ? (
+        <section className="mb-6 max-w-3xl" aria-label={`Timesheets waiting for approval, ${waiting.length}`} data-sheets-to-approve>
+          <h2 className="section-title border-b border-line-strong pb-2">
+            Waiting for your approval <span className="tabular font-semibold text-muted">{waiting.length}</span>
+          </h2>
+          <ul>
+            {waiting.map((w) => (
+              <li key={w.id} className="flex items-center gap-3 border-b border-line py-2">
+                <Link href={`/timesheet?week=${w.weekStart}&user=${w.userId}`} className="min-w-0 flex-1 truncate font-semibold text-ink hover:underline">
+                  {w.name}
+                </Link>
+                <span className="text-muted">Week of {formatDate(w.weekStart, today)}</span>
+                <span className="tabular w-20 text-right font-bold text-ink">{formatMinutes(w.minutes)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <TimesheetStatus
+        weekStart={weekStart}
+        sheet={sheet}
+        own={own}
+        canSubmit={logs && weekStart <= today}
+        canDecide={approvesTimesheets(user)}
+        personName={person?.name ?? "This person"}
+      />
+
       {rows.size === 0 ? (
         <EmptyState title="No time this week">
           {own ? "Start a timer from any task, or add time by hand below." : "Nothing was tracked in this week."}
@@ -154,7 +189,7 @@ export default async function TimesheetPage({ searchParams }: { searchParams: Pr
         </div>
       )}
 
-      {own && logs ? (
+      {own && logs && !locked ? (
         <section className="mt-8 max-w-3xl rounded-xl border border-line-strong p-4" aria-labelledby="log-title">
           <h2 id="log-title" className="section-title mb-3">
             Add time by hand
@@ -185,12 +220,14 @@ export default async function TimesheetPage({ searchParams }: { searchParams: Pr
                     {e.note ? <span className="text-muted">: {e.note}</span> : null}
                   </span>
                   {e.billable ? null : <span className="chip">Not billable</span>}
+                  {locked ? null : (
                   <ConfirmButton
                     action={deleteTimeEntryAction.bind(null, e.id)}
                     label="Delete"
                     confirmLabel="Confirm delete"
                     className="btn btn-ghost btn-sm text-danger"
                   />
+                  )}
                 </li>
               ))}
             </ul>
