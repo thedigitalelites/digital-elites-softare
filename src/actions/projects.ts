@@ -6,7 +6,9 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db/client";
 import {
+  automations,
   clients,
+  folders,
   lists,
   projectStatusEnum,
   projects,
@@ -22,7 +24,9 @@ import { requireCan } from "@/lib/auth";
 import { isHexColor } from "@/lib/brand";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { todayInZone } from "@/lib/format";
-import { createTasksFromItems } from "@/lib/ops/templates";
+import { canSwitchAutomation } from "@/lib/automation/access";
+import { applyProjectTemplate } from "@/lib/ops/templates";
+import { templateRoles } from "@/lib/project-templates";
 import { insertProject } from "@/lib/project-create";
 import {
   fail,
@@ -124,13 +128,19 @@ const createProjectSchema = z.object({
   dueDate: zOptionalDate,
   description: zText(5000),
   templateId: zOptionalId.optional().transform((v) => v ?? null),
+  startDate: zOptionalDate.optional().transform((v) => v ?? null),
+  folderId: zOptionalId.optional().transform((v) => v ?? null),
 });
 
 export async function createProjectAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requireCan("projects", "create");
   const parsed = createProjectSchema.safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
-  const { templateId, ...values } = parsed.data;
+  const { templateId, startDate, folderId, ...values } = parsed.data;
+  if (folderId) {
+    const [folder] = await db.select({ id: folders.id }).from(folders).where(eq(folders.id, folderId)).limit(1);
+    if (!folder) return fail("That folder no longer exists.");
+  }
 
   let template: typeof templates.$inferSelect | undefined;
   if (templateId) {
@@ -146,27 +156,38 @@ export async function createProjectAction(_prev: FormState, formData: FormData):
   try {
     projectId = await db.transaction(async (tx) => {
       const id = await insertProject(tx, values, user.id);
-      // The template's lists follow the "General" list every project starts with.
-      const extra = (template?.data.lists ?? []).filter((name) => name.toLowerCase() !== "general");
-      if (extra.length > 0) await tx.insert(lists).values(extra.map((name, i) => ({ projectId: id, name, position: i + 1 })));
+      if (folderId) await tx.update(projects).set({ folderId }).where(eq(projects.id, id));
       return id;
     });
   } catch (err) {
     if (isUniqueViolation(err)) return fail(`The key ${values.key} is already used by another project.`);
     throw err;
   }
-  if (template && (template.data.items ?? []).length > 0) {
+  if (template) {
     const [ws] = await db.select().from(workspace).where(eq(workspace.id, 1)).limit(1);
     const [client] = values.clientId ? await db.select({ name: clients.name }).from(clients).where(eq(clients.id, values.clientId)).limit(1) : [];
     const today = todayInZone(ws?.timezone ?? "UTC");
+    // The form sends one "team.<n>" field per role of the template, in the template's order.
+    const roles = templateRoles(template.data);
+    const team: Record<string, string | undefined> = {};
+    roles.forEach((role, index) => {
+      const picked = formData.get(`team.${index}`);
+      if (typeof picked === "string" && zId.safeParse(picked).success) team[role] = picked;
+    });
+    // Only the automations this person may switch on are switched on for them.
+    const asked = formData.getAll("automation").filter((v): v is string => typeof v === "string");
+    const rows = asked.length ? await db.select({ templateKey: automations.templateKey, module: automations.module }).from(automations) : [];
+    const switchOn = asked.filter((key) => rows.some((row) => row.templateKey === key && canSwitchAutomation(user, row)));
     // The project exists by now; a task that cannot be made is reported on the project rather than undoing it.
-    await createTasksFromItems(
+    await applyProjectTemplate(
       user,
       projectId,
-      template.data.items ?? [],
+      template.data,
       { project: { name: values.name, key: values.key }, client: { name: client?.name ?? "" } },
-      { today, from: today, currency: ws?.currency ?? "USD", workspaceName: ws?.name ?? "" },
+      { today, from: startDate ?? today, team, switchOn, projectName: values.name, dueDateGiven: values.dueDate !== null, currency: ws?.currency ?? "USD", workspaceName: ws?.name ?? "" },
     );
+  } else if (startDate) {
+    await db.update(projects).set({ startDate }).where(eq(projects.id, projectId));
   }
   redirect(`/projects/${projectId}`);
 }

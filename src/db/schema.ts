@@ -206,6 +206,8 @@ export const users = pgTable(
     /** When the daily digest email goes out, as minutes after midnight in the person's time zone. */
     digestTime: integer("digest_time").notNull().default(540),
     lastDigestOn: date("last_digest_on"),
+    /** Hours the person can take on in a week, in minutes. Null uses the usual 40 hours. Used by the Workload view. */
+    weeklyCapacityMinutes: integer("weekly_capacity_minutes"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("users_email_unique").on(sql`lower(${t.email})`), index("users_role_id_idx").on(t.roleId)],
@@ -226,11 +228,28 @@ export const sessions = pgTable(
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
 
+/** Groups of projects, such as Client Delivery, Internal, Marketing and Sales. */
+export const folders = pgTable("folders", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull().unique(),
+  position: integer("position").notNull().default(0),
+  createdAt: createdAt(),
+});
+
 export const projects = pgTable(
   "projects",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    folderId: uuid("folder_id").references(() => folders.id, { onDelete: "set null" }),
+    /** A private project is seen only by its members, its lead and the people who manage settings. */
+    isPrivate: boolean("is_private").notNull().default(false),
+    /** When on, a task has to pass a QA review before it can be marked done. */
+    qaRequired: boolean("qa_required").notNull().default(false),
+    /** The highest budget alert already sent: 0, 80 or 100 (per cent of the hours budget). */
+    budgetAlertLevel: integer("budget_alert_level").notNull().default(0),
+    /** Where an imported project came from, for example "clickup:folder:123", so it is not imported twice. */
+    externalRef: text("external_ref"),
     name: text("name").notNull(),
     /** Short prefix for task numbers, e.g. WEB gives WEB-12. */
     key: text("key").notNull().unique(),
@@ -255,7 +274,26 @@ export const projects = pgTable(
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [index("projects_client_idx").on(t.clientId)],
+  (t) => [
+    index("projects_client_idx").on(t.clientId),
+    index("projects_folder_idx").on(t.folderId),
+    uniqueIndex("projects_external_ref_unique").on(t.externalRef).where(sql`${t.externalRef} is not null`),
+  ],
+);
+
+/** The team on a project. Membership decides who sees a private project; `role` says what the person does on it. */
+export const projectMembers = pgTable(
+  "project_members",
+  {
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").notNull().default(""),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.userId] }), index("project_members_user_idx").on(t.userId)],
 );
 
 export const lists = pgTable(
@@ -282,9 +320,51 @@ export const statuses = pgTable(
     category: statusCategoryEnum("category").notNull().default("todo"),
     color: text("color").notNull().default("#8A8780"),
     position: integer("position").notNull().default(0),
+    /** The status's part in the QA workflow: "ready" (for QA), "changes" (needed) or "approved". Null for ordinary statuses. */
+    qaStage: text("qa_stage"),
   },
   (t) => [index("statuses_project_idx").on(t.projectId)],
 );
+
+/** Kinds of task: Task, Bug, Content, SEO, Design and so on. A kind can have its own QA reviewer and QA checklist. */
+export const taskTypes = pgTable("task_types", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull().unique(),
+  color: text("color").notNull().default("#8A8780"),
+  position: integer("position").notNull().default(0),
+  /** Who reviews tasks of this kind. Null leaves it to the project lead. */
+  reviewerId: uuid("reviewer_id").references(() => users.id, { onDelete: "set null" }),
+  /** The checklist template (kind "checklist") a reviewer works through. No foreign key: templates are defined later in this file. */
+  qaTemplateId: uuid("qa_template_id"),
+  createdAt: createdAt(),
+});
+
+export const tags = pgTable(
+  "tags",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    color: text("color").notNull().default("#8A8780"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("tags_name_unique").on(sql`lower(${t.name})`)],
+);
+
+/** How a task repeats. See src/lib/recurrence.ts. */
+export type Recurrence = {
+  every: "day" | "week" | "month" | "nth_weekday";
+  /** Every N days, weeks or months. */
+  interval: number;
+  /** Weekly: the days of the week, 0 for Sunday. Empty keeps the day of the task's own date. */
+  weekdays?: number[];
+  /** Monthly: the day of the month. Left out keeps the day of the task's own date. */
+  dayOfMonth?: number;
+  /** Nth weekday: 1 to 4, or -1 for the last one of the month. */
+  nth?: number;
+  weekday?: number;
+  /** "schedule" makes the next task on its date whatever happened to this one; "after_completion" when this one is closed. */
+  mode: "schedule" | "after_completion";
+};
 
 export const tasks = pgTable(
   "tasks",
@@ -306,8 +386,30 @@ export const tasks = pgTable(
     dueDate: date("due_date"),
     estimateMinutes: integer("estimate_minutes"),
     position: doublePrecision("position").notNull().default(0),
-    /** Tasks are shown in the client portal only when this and the project's flag are both on. */
-    clientVisible: boolean("client_visible").notNull().default(true),
+    /** Tasks are shown in the client portal only when this and the project's flag are both on. Off until someone shares the task. */
+    clientVisible: boolean("client_visible").notNull().default(false),
+    /** What the client sees instead of the title, when the team's wording would not suit them. */
+    clientTitle: text("client_title").notNull().default(""),
+    typeId: uuid("type_id").references(() => taskTypes.id, { onDelete: "set null" }),
+    /** A milestone is a date to hit, drawn as a diamond on the timeline. */
+    isMilestone: boolean("is_milestone").notNull().default(false),
+    /** Archived tasks leave every view and can be restored. */
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    /** Who reviews the task once it is ready for QA. */
+    reviewerId: uuid("reviewer_id").references(() => users.id, { onDelete: "set null" }),
+    /** How many times the task has been sent for QA. */
+    qaCycle: integer("qa_cycle").notNull().default(0),
+    /** True from a passed review until the task goes back to work. A done status needs it where the project requires QA. */
+    qaApproved: boolean("qa_approved").notNull().default(false),
+    /** The people @mentioned in the description. */
+    mentions: jsonb("mentions").$type<string[]>().notNull().default([]),
+    recurrence: jsonb("recurrence").$type<Recurrence>(),
+    /** Schedule mode: the day the next task of the series is made. */
+    recurrenceNextOn: date("recurrence_next_on"),
+    /** The first task of the series this one repeats. */
+    recurrenceOf: uuid("recurrence_of"),
+    /** Where an imported task came from, for example "clickup:86abc", so it is not imported twice. */
+    externalRef: text("external_ref"),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     customValues: jsonb("custom_values").$type<CustomValues>().notNull().default({}),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
@@ -319,7 +421,134 @@ export const tasks = pgTable(
     index("tasks_project_idx").on(t.projectId),
     index("tasks_parent_idx").on(t.parentId),
     index("tasks_due_idx").on(t.dueDate),
+    index("tasks_recurrence_idx").on(t.recurrenceNextOn).where(sql`${t.recurrence} is not null`),
+    uniqueIndex("tasks_external_ref_unique").on(t.externalRef).where(sql`${t.externalRef} is not null`),
   ],
+);
+
+export const taskTags = pgTable(
+  "task_tags",
+  {
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    tagId: uuid("tag_id")
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.taskId, t.tagId] }), index("task_tags_tag_idx").on(t.tagId)],
+);
+
+/** People who follow a task without being assigned to it. */
+export const taskWatchers = pgTable(
+  "task_watchers",
+  {
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.taskId, t.userId] }), index("task_watchers_user_idx").on(t.userId)],
+);
+
+/** `taskId` cannot be finished properly until `blockedById` is. */
+export const taskDependencies = pgTable(
+  "task_dependencies",
+  {
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    blockedById: uuid("blocked_by_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.taskId, t.blockedById] }), index("task_dependencies_blocker_idx").on(t.blockedById)],
+);
+
+/** Checklist lines inside a task. `kind` "qa" marks the reviewer's checklist. */
+export const taskChecklistItems = pgTable(
+  "task_checklist_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("item"),
+    title: text("title").notNull(),
+    done: boolean("done").notNull().default(false),
+    doneBy: uuid("done_by").references(() => users.id, { onDelete: "set null" }),
+    doneAt: timestamp("done_at", { withTimezone: true }),
+    assigneeId: uuid("assignee_id").references(() => users.id, { onDelete: "set null" }),
+    dueDate: date("due_date"),
+    position: integer("position").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("task_checklist_task_idx").on(t.taskId, t.position), index("task_checklist_assignee_idx").on(t.assigneeId)],
+);
+
+/** A task tied to a deal, a client or an invoice. */
+export const taskLinks = pgTable(
+  "task_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    /** deal, client or invoice */
+    entityType: text("entity_type").notNull(),
+    entityId: uuid("entity_id").notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("task_links_unique").on(t.taskId, t.entityType, t.entityId), index("task_links_entity_idx").on(t.entityType, t.entityId)],
+);
+
+/** One line per QA decision: who reviewed, when, the result and what the checklist looked like. */
+export const qaReviews = pgTable(
+  "qa_reviews",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    /** 1 for the first time the task was reviewed, 2 after one round of changes, and so on. */
+    cycle: integer("cycle").notNull(),
+    reviewerId: uuid("reviewer_id").references(() => users.id, { onDelete: "set null" }),
+    /** approved or changes_needed */
+    result: text("result").notNull(),
+    comment: text("comment").notNull().default(""),
+    /** Why it was approved with checklist lines left unticked. */
+    reason: text("reason").notNull().default(""),
+    checklist: jsonb("checklist").$type<{ title: string; done: boolean }[]>().notNull().default([]),
+    /** Whose work was reviewed: the assignees at the time. */
+    assigneeIds: jsonb("assignee_ids").$type<string[]>().notNull().default([]),
+    submittedBy: uuid("submitted_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("qa_reviews_task_idx").on(t.taskId, t.cycle), index("qa_reviews_created_idx").on(t.createdAt)],
+);
+
+/** A named set of filters, grouping, sorting and columns for a project's task views. */
+export const savedViews = pgTable(
+  "saved_views",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Shared views show for everyone on the project; private ones only for their owner. */
+    shared: boolean("shared").notNull().default(false),
+    name: text("name").notNull(),
+    /** The view's settings as a query string, for example "view=table&group=assignee&sort=due". */
+    params: text("params").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [index("saved_views_project_idx").on(t.projectId)],
 );
 
 export const taskAssignees = pgTable(
@@ -344,6 +573,8 @@ export const comments = pgTable(
       .references(() => tasks.id, { onDelete: "cascade" }),
     authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
     body: text("body").notNull(),
+    /** The people @mentioned in the comment. */
+    mentions: jsonb("mentions").$type<string[]>().notNull().default([]),
     createdAt: createdAt(),
   },
   (t) => [index("comments_task_idx").on(t.taskId)],
@@ -370,6 +601,8 @@ export const timeEntries = pgTable(
     note: text("note").notNull().default(""),
     /** The invoice this time was billed on. Null means not billed yet. No foreign key: invoices are defined later in this file. */
     invoiceId: uuid("invoice_id"),
+    /** Set once the person has been told their timer has been running for hours. */
+    idleRemindedAt: timestamp("idle_reminded_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -380,6 +613,28 @@ export const timeEntries = pgTable(
     // One running timer per person.
     uniqueIndex("time_entries_one_running").on(t.userId).where(sql`${t.endedAt} is null`),
   ],
+);
+
+/** A person's week of time, sent in for approval. While it is submitted or approved the week's entries are locked. */
+export const timesheets = pgTable(
+  "timesheets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The first day of the week, by the workspace's week start. */
+    weekStart: date("week_start").notNull(),
+    /** submitted, approved or rejected */
+    status: text("status").notNull().default("submitted"),
+    /** The week's total when it was submitted. */
+    minutes: integer("minutes").notNull().default(0),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    note: text("note").notNull().default(""),
+  },
+  (t) => [uniqueIndex("timesheets_user_week_unique").on(t.userId, t.weekStart), index("timesheets_status_idx").on(t.status)],
 );
 
 export const auditLog = pgTable(
@@ -567,6 +822,8 @@ export const customFields = pgTable(
     /** Choices for a dropdown or multi-select field. */
     options: jsonb("options").$type<string[]>().notNull().default([]),
     position: integer("position").notNull().default(0),
+    /** Task fields only: set when the field belongs to one project. Null applies it everywhere. */
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
@@ -1298,11 +1555,39 @@ export const integrationLogs = pgTable(
   (t) => [index("integration_logs_provider_idx").on(t.provider, t.createdAt)],
 );
 
+export type TemplateItem = {
+  title: string;
+  description?: string;
+  /** Due this many days after the start: 0 is the start date itself. */
+  dueInDays?: number | null;
+  /** Starts this many days after the start. Left out for a task with only a due date. */
+  startInDays?: number | null;
+  priority?: string;
+  /** Names one of a project template's lists. */
+  list?: string;
+  /** Names one of the template's roles; whoever fills it on the project is assigned. */
+  role?: string;
+  /** The name of a task type. */
+  type?: string;
+  estimateMinutes?: number | null;
+  checklist?: string[];
+  subtasks?: string[];
+  recurrence?: Recurrence;
+  milestone?: boolean;
+  clientVisible?: boolean;
+};
+
 export type TemplateData = {
-  /** Task list, checklist and project templates: the items to create. `list` names one of a project template's lists. */
-  items?: { title: string; description?: string; dueInDays?: number | null; priority?: string; list?: string }[];
+  /** Task list, checklist and project templates: the items to create. */
+  items?: TemplateItem[];
   /** Project templates: the lists to create. */
   lists?: string[];
+  /** Project templates: the roles to fill when a project is made, for example "SEO specialist". */
+  roles?: string[];
+  /** Project templates: whether projects made from it require QA. */
+  qaRequired?: boolean;
+  /** Project templates: ready-made automations (by key) that go with this kind of work. */
+  automations?: string[];
   /** Form templates: the fields to ask for. */
   fields?: { label: string; type: string; required?: boolean }[];
 };
@@ -1321,12 +1606,37 @@ export const templates = pgTable(
     /** The text of an email, message or document. May hold merge fields like {{client.name}}. */
     body: text("body").notNull().default(""),
     data: jsonb("data").$type<TemplateData>().notNull().default({}),
+    /** Set on the templates the suite installs itself, so each is installed once. */
+    seedKey: text("seed_key").unique(),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("templates_kind_idx").on(t.kind)],
+);
+
+/** A bulk import from another tool: what was read, how it was mapped, and what was skipped. */
+export const imports = pgTable(
+  "imports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** clickup_csv, clickup_json or clickup_api */
+    source: text("source").notNull(),
+    fileName: text("file_name").notNull().default(""),
+    /** preview (read and checked, nothing written), done or failed */
+    status: text("status").notNull().default("preview"),
+    /** The export, read into one shape whatever file it came from. */
+    snapshot: jsonb("snapshot").$type<unknown>().notNull().default({}),
+    /** Counts of what the import holds and, once it has run, of what was made. */
+    summary: jsonb("summary").$type<Record<string, number>>().notNull().default({}),
+    /** Everything that was skipped or changed on the way in, with the reason. */
+    report: jsonb("report").$type<{ kind: string; item: string; reason: string }[]>().notNull().default([]),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [index("imports_created_idx").on(t.createdAt)],
 );
 
 export type Role = (typeof roleEnum.enumValues)[number];

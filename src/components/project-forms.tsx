@@ -32,9 +32,27 @@ function suggestKey(name: string): string {
     .join("");
 }
 
-export function ProjectCreateForm({ clients, defaultClientId, templates = [] }: { clients: ClientOption[]; defaultClientId?: string; templates?: { id: string; name: string }[] }) {
+export type TemplateOption = { id: string; name: string; count?: number; roles?: string[]; qaRequired?: boolean; automations?: { key: string; name: string }[] };
+
+export function ProjectCreateForm({
+  clients,
+  defaultClientId,
+  templates = [],
+  staff = [],
+  folders = [],
+  today = "",
+}: {
+  clients: ClientOption[];
+  defaultClientId?: string;
+  templates?: TemplateOption[];
+  staff?: { id: string; name: string }[];
+  folders?: { id: string; name: string }[];
+  today?: string;
+}) {
   const [key, setKey] = useState("");
   const [keyEdited, setKeyEdited] = useState(false);
+  const [templateId, setTemplateId] = useState("");
+  const template = templates.find((t) => t.id === templateId);
 
   return (
     <ActionForm
@@ -109,23 +127,83 @@ export function ProjectCreateForm({ clients, defaultClientId, templates = [] }: 
         </label>
         <textarea id="project-description" name="description" className="textarea" maxLength={5000} />
       </div>
-      {templates.length > 0 ? (
+      {folders.length > 0 ? (
         <div className="max-w-sm">
-          <label className="label" htmlFor="project-template">
-            Start from a template
+          <label className="label" htmlFor="project-folder">
+            Folder
           </label>
-          <select id="project-template" name="templateId" className="select" defaultValue="" aria-describedby="project-template-hint">
-            <option value="">No template: an empty project</option>
-            {templates.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
+          <select id="project-folder" name="folderId" className="select" defaultValue="">
+            <option value="">No folder</option>
+            {folders.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
               </option>
             ))}
           </select>
-          <p id="project-template-hint" className="hint">
-            Adds the template&apos;s lists and tasks, with due dates counted from today.
-          </p>
         </div>
+      ) : null}
+      {templates.length > 0 ? (
+        <fieldset className="rounded-xl border border-line p-4" data-template-setup>
+          <legend className="px-1 font-bold text-ink">Template</legend>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor="project-template">
+                Start from a template
+              </label>
+              <select id="project-template" name="templateId" className="select" value={templateId} onChange={(e) => setTemplateId(e.target.value)} aria-describedby="project-template-hint">
+                <option value="">No template: an empty project</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="project-start">
+                Start date
+              </label>
+              <input id="project-start" name="startDate" type="date" className="input" defaultValue={today} />
+            </div>
+          </div>
+          <p id="project-template-hint" className="hint">
+            {template
+              ? `Adds ${template.count ?? 0} task${template.count === 1 ? "" : "s"} with dates counted from the start date${template.qaRequired ? ", and turns on QA for the project" : ""}.`
+              : "A template adds its lists and tasks, with dates counted from the start date."}
+          </p>
+          {template && (template.roles ?? []).length > 0 ? (
+            <div className="mt-4">
+              <p className="label">Team</p>
+              <p className="hint mb-2">Choose who fills each role. Their tasks are assigned to them; a role left empty leaves its tasks unassigned.</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(template.roles ?? []).map((role, index) => (
+                  <label key={`${template.id}-${role}`} className="block">
+                    <span className="label">{role}</span>
+                    <select name={`team.${index}`} className="select" defaultValue="">
+                      <option value="">Nobody yet</option>
+                      {staff.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {template && (template.automations ?? []).length > 0 ? (
+            <div className="mt-4">
+              <p className="label">Automations that go with this work</p>
+              {(template.automations ?? []).map((a) => (
+                <label key={a.key} className="mt-1 flex items-center gap-2">
+                  <input type="checkbox" name="automation" value={a.key} />
+                  <span>Switch on &ldquo;{a.name}&rdquo; (it applies to every project)</span>
+                </label>
+              ))}
+            </div>
+          ) : null}
+        </fieldset>
       ) : null}
     </ActionForm>
   );

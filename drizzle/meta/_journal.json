@@ -43,6 +43,13 @@
       "when": 1796752339672,
       "tag": "0005_automations_api",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796784330278,
+      "tag": "0006_projects_complete",
+      "breakpoints": true
     }
   ]
 }

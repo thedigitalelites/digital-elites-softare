@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db/client";
 import { templates } from "@/db/schema";
+import { templateRoles } from "./project-templates";
 import type { TemplateKind } from "./templates";
 
 export async function listTemplates(opts: { includeArchived?: boolean } = {}) {
@@ -24,5 +25,12 @@ export async function templateOptions(kind: TemplateKind) {
     .from(templates)
     .where(and(eq(templates.kind, kind), isNull(templates.archivedAt)))
     .orderBy(asc(templates.name));
-  return rows.map((row) => ({ id: row.id, name: row.name, count: row.data.items?.length ?? 0 }));
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    count: row.data.items?.length ?? 0,
+    roles: templateRoles(row.data),
+    automations: row.data.automations ?? [],
+    qaRequired: row.data.qaRequired === true,
+  }));
 }

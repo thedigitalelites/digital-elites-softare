@@ -4,19 +4,17 @@ import { eq } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db/client";
-import { comments, priorityEnum, taskAssignees, tasks } from "@/db/schema";
-import { audit, notify } from "@/lib/audit";
+import { priorityEnum, tasks } from "@/db/schema";
+import { audit } from "@/lib/audit";
 import { requireCan } from "@/lib/auth";
 import { fail, firstIssue, zId, zName, zText, type FormState } from "@/lib/forms";
 import { isIsoDate, parseDuration } from "@/lib/format";
-import { ARCHIVED, GONE, createTask, firstStatus, loadTask, setTaskAssignees, updateTask, type TaskChange } from "@/lib/ops/tasks";
+import { ARCHIVED, GONE, addComment, createTask, firstStatus, loadTask, setTaskAssignees, updateTask, type TaskChange } from "@/lib/ops/tasks";
 
 const zDateOrNull = z
   .string()
   .nullable()
   .refine((v) => v === null || isIsoDate(v), "Enter a valid date.");
-
-const taskLink = (projectId: string, taskId: string) => `/projects/${projectId}?task=${taskId}`;
 
 // Create ---------------------------------------------------------------------
 
@@ -138,39 +136,8 @@ export async function addCommentAction(taskId: string, body: string): Promise<Fo
   const user = await requireCan("projects", "edit");
   const parsed = zText(5000).min(1, "Write a comment first.").safeParse(body);
   if (!parsed.success) return fail(firstIssue(parsed.error));
-  const found = await loadTask(taskId);
-  if (!found) return fail(GONE);
-  if (found.projectArchivedAt) return fail(ARCHIVED);
-  const { task, ref } = found;
-
-  await db.transaction(async (tx) => {
-    await tx.insert(comments).values({ taskId: task.id, authorId: user.id, body: parsed.data });
-    const assignees = await tx
-      .select({ userId: taskAssignees.userId })
-      .from(taskAssignees)
-      .where(eq(taskAssignees.taskId, task.id));
-    await notify(
-      {
-        userIds: [...assignees.map((a) => a.userId), ...(task.createdBy ? [task.createdBy] : [])],
-        actorId: user.id,
-        event: "comment",
-        module: "projects",
-        title: `${user.name} commented on ${ref}: ${task.title}`,
-        link: taskLink(task.projectId, task.id),
-      },
-      tx,
-    );
-    await audit(
-      {
-        actorId: user.id,
-        action: "task.comment",
-        entityType: "task",
-        entityId: task.id,
-        summary: `${ref}: commented`,
-      },
-      tx,
-    );
-  });
+  const result = await addComment(user, taskId, parsed.data);
+  if (!result.ok) return fail(result.error);
   refresh();
   return { ok: "Comment added." };
 }

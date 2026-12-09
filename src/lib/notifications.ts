@@ -29,12 +29,12 @@ type EventInfo = {
 /** The event types from the specification, plus "deal won", which the app already sent. */
 export const EVENTS = {
   assigned: { label: "Assigned to me", hint: "A task, deal or follow-up is given to you.", live: true, email: "instant", push: true },
-  mentioned: { label: "Mentioned", hint: "Someone mentions you.", live: false, email: "instant", push: true },
-  comment: { label: "Comment on my item", hint: "Someone comments on a task you created or work on.", live: true, email: "digest", push: false },
+  mentioned: { label: "Mentioned", hint: "Someone @mentions you in a task or a comment.", live: true, email: "instant", push: true },
+  comment: { label: "Comment on my item", hint: "Someone comments on a task you created, work on or watch.", live: true, email: "digest", push: false },
   due_tomorrow: { label: "Due tomorrow", hint: "A task assigned to you is due tomorrow.", live: true, email: "digest", push: false },
   overdue: { label: "Overdue", hint: "A task assigned to you has passed its due date.", live: true, email: "digest", push: true },
-  approval_needed: { label: "Approval needed", hint: "An expense claim or leave request is waiting for your decision.", live: true, email: "instant", push: true },
-  approval_decided: { label: "Approval decided", hint: "Your expense claim or leave request is approved or rejected.", live: true, email: "instant", push: true },
+  approval_needed: { label: "Approval needed", hint: "An expense claim, leave request, QA review or timesheet is waiting for your decision.", live: true, email: "instant", push: true },
+  approval_decided: { label: "Approval decided", hint: "Your expense claim, leave request, timesheet or a QA review of your task is decided.", live: true, email: "instant", push: true },
   client_request: { label: "Client request received", hint: "A client sends a request.", live: false, email: "instant", push: true },
   message_received: { label: "Message received", hint: "Someone sends you a message.", live: false, email: "off", push: true },
   payment_received: { label: "Payment received", hint: "A payment is recorded on an invoice you raised.", live: true, email: "instant", push: false },
@@ -42,6 +42,8 @@ export const EVENTS = {
   lead_assigned: { label: "Lead assigned", hint: "A new enquiry arrives or a lead is given to you.", live: true, email: "instant", push: true },
   meeting_booked: { label: "Meeting booked", hint: "Someone books a meeting with you.", live: false, email: "instant", push: true },
   deal_won: { label: "Deal won", hint: "A deal you own is marked won.", live: true, email: "off", push: false },
+  budget_alert: { label: "Project budget", hint: "A project you lead has used 80% or all of its hours.", live: true, email: "instant", push: false },
+  timer_running: { label: "Timer left running", hint: "Your timer has been running for four hours.", live: true, email: "off", push: true },
   automation: { label: "Message from an automation", hint: "An automation an admin set up notifies you.", live: true, email: "instant", push: true },
   automation_failed: { label: "Automation failed", hint: "An automation could not finish. Sent to people who manage settings.", live: true, email: "instant", push: false },
 } as const satisfies Record<string, EventInfo>;
