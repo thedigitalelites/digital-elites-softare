@@ -9,7 +9,7 @@ export function one(value: string | string[] | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-export const PROJECT_VIEWS = ["list", "board", "table", "calendar"] as const;
+export const PROJECT_VIEWS = ["list", "board", "table", "calendar", "gantt"] as const;
 export type ProjectView = (typeof PROJECT_VIEWS)[number];
 
 export type ProjectQuery = {
@@ -17,7 +17,15 @@ export type ProjectQuery = {
   assignee?: string;
   priority?: string;
   list?: string;
+  type?: string;
+  tag?: string;
   q?: string;
+  /** How the list and table are grouped: status (the default), assignee, priority, list or type. */
+  group?: string;
+  /** How rows are ordered: manual (the default), due, priority, title or created. */
+  sort?: string;
+  /** The table's extra columns, comma separated. */
+  cols?: string;
   month?: string;
   task?: string;
 };
@@ -28,6 +36,11 @@ export function readProjectQuery(sp: SearchParams): ProjectQuery {
     assignee: one(sp.assignee),
     priority: one(sp.priority),
     list: one(sp.list),
+    type: one(sp.type),
+    tag: one(sp.tag),
+    group: one(sp.group),
+    sort: one(sp.sort),
+    cols: one(sp.cols),
     q: one(sp.q),
     month: one(sp.month),
     task: one(sp.task),

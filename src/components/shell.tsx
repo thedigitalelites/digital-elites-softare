@@ -1,40 +1,6 @@
 "use client";
 
-import {
-  Building2,
-  CalendarCheck,
-  CalendarClock,
-  ChartColumn,
-  Clock,
-  Contact,
-  FileText,
-  FolderKanban,
-  HardDrive,
-  House,
-  IdCard,
-  Inbox,
-  Kanban,
-  Landmark,
-  LayoutTemplate,
-  ListTodo,
-  Mail,
-  Plug,
-  ReceiptText,
-  ScrollText,
-  Settings,
-  ShieldCheck,
-  SlidersHorizontal,
-  Square,
-  TextCursorInput,
-  TreePalm,
-  UserCog,
-  UserPlus,
-  Users,
-  Wallet,
-  Webhook,
-  Workflow,
-  type LucideIcon,
-} from "lucide-react";
+import { BarChart3, Building2, CalendarCheck, CalendarClock, ChartColumn, ClipboardCheck, Clock, Contact, FileText, FolderKanban, HardDrive, House, IdCard, Inbox, Kanban, Landmark, LayoutTemplate, ListTodo, Mail, Plug, ReceiptText, ScrollText, Settings, ShieldCheck, SlidersHorizontal, Square, TextCursorInput, TreePalm, Upload, UserCog, UserPlus, Users, Wallet, Webhook, Workflow, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -70,6 +36,8 @@ const MY_TASKS: NavItem = { href: "/my-tasks", label: "My tasks", icon: ListTodo
 const PROJECTS: NavItem = { href: "/projects", label: "Projects", icon: FolderKanban };
 const CLIENTS: NavItem = { href: "/clients", label: "Clients", icon: Building2 };
 const TIMESHEET: NavItem = { href: "/timesheet", label: "Timesheet", icon: Clock };
+const WORKLOAD: NavItem = { href: "/workload", label: "Workload", icon: BarChart3 };
+const QA_REPORT: NavItem = { href: "/qa", label: "QA", icon: ClipboardCheck };
 const INBOX: NavItem = { href: "/inbox", label: "Inbox", icon: Inbox };
 const EXPENSES: NavItem = { href: "/expenses", label: "Expenses", icon: Wallet };
 
@@ -98,6 +66,7 @@ const SETTINGS_PAGES: NavItem[] = [
   { href: "/admin/people", label: "People settings", icon: UserCog },
   { href: "/admin/email", label: "Email", icon: Mail },
   { href: "/admin/system", label: "Files and backups", icon: HardDrive },
+  { href: "/admin/import", label: "Import", icon: Upload },
 ];
 const AUTOMATIONS: NavItem = { href: "/admin/automations", label: "Automations", icon: Workflow };
 /** Settings for the things automations are built from and connect to. */
@@ -120,7 +89,7 @@ const only = (items: (NavItem | false)[]): NavItem[] => items.filter((item): ite
 function sections(a: NavAccess) {
   const sells = a.deals || a.contacts;
   return {
-    main: only([HOME, a.projects && MY_TASKS, a.projects && PROJECTS, a.clients && CLIENTS, a.projects && TIMESHEET, INBOX, EXPENSES]),
+    main: only([HOME, a.projects && MY_TASKS, a.projects && PROJECTS, a.projects && WORKLOAD, a.projects && QA_REPORT, a.clients && CLIENTS, a.projects && TIMESHEET, INBOX, EXPENSES]),
     people: PEOPLE,
     sales: only([a.deals && PIPELINE, a.contacts && LEADS, sells && a.quotes && QUOTES, a.contacts && CONTACTS, sells && FOLLOW_UPS, a.deals && SALES_REPORTS]),
     finance: only([a.invoices && INVOICES, !sells && a.quotes && QUOTES, a.financeReports && FINANCE_REPORTS]),

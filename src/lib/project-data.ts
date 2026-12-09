@@ -12,6 +12,7 @@ import {
   deals,
   folders,
   invoices,
+  leaveRequests,
   projectMembers,
   projects,
   qaReviews,
@@ -22,14 +23,18 @@ import {
   taskLinks,
   taskTags,
   taskTypes,
+  taskAssignees,
   taskWatchers,
   tasks,
   templates,
   users,
+  workspace,
 } from "@/db/schema";
 import { can } from "./access";
 import type { SessionUser } from "./auth";
 import { canSwitchAutomation } from "./automation/access";
+import { addDays } from "./format";
+import { buildWorkload, type LoadTask } from "./workload";
 import type { LinkType } from "./ops/task-extras";
 import { templateOptions } from "./template-data";
 
@@ -88,6 +93,40 @@ export async function projectTemplateOptions(user: SessionUser) {
       .filter((row): row is (typeof rows)[number] => Boolean(row) && !row!.enabled && canSwitchAutomation(user, row!))
       .map((row) => ({ key: row.templateKey as string, name: row.name })),
   }));
+}
+
+// Workload ----------------------------------------------------------------------
+
+/** What each person has on over the coming weeks. Tasks in private projects the viewer is not on are left out. */
+export async function getWorkload(user: SessionUser, weekStarts: string[]) {
+  const first = weekStarts[0];
+  const last = addDays(weekStarts[weekStarts.length - 1], 6);
+  const [people, rows, leave, [ws]] = await Promise.all([
+    db
+      .select({ id: users.id, name: users.name, weeklyCapacityMinutes: users.weeklyCapacityMinutes })
+      .from(users)
+      .where(and(eq(users.isActive, true), sql`${users.role} <> 'client'`))
+      .orderBy(asc(users.name)),
+    db
+      .select({ id: tasks.id, title: tasks.title, number: tasks.number, projectId: tasks.projectId, projectKey: projects.key, dueDate: tasks.dueDate, startDate: tasks.startDate, estimateMinutes: tasks.estimateMinutes, userId: taskAssignees.userId })
+      .from(tasks)
+      .innerJoin(projects, eq(tasks.projectId, projects.id))
+      .innerJoin(taskAssignees, eq(taskAssignees.taskId, tasks.id))
+      .where(and(isNull(tasks.completedAt), isNull(tasks.archivedAt), isNull(projects.archivedAt), visibleProjectSql(user)))
+      .limit(5000),
+    db
+      .select({ userId: leaveRequests.userId, startDate: leaveRequests.startDate, endDate: leaveRequests.endDate })
+      .from(leaveRequests)
+      .where(and(eq(leaveRequests.status, "approved"), sql`${leaveRequests.endDate} >= ${first}`, sql`${leaveRequests.startDate} <= ${last}`)),
+    db.select({ weekendDays: workspace.weekendDays }).from(workspace).where(eq(workspace.id, 1)).limit(1),
+  ]);
+  const byTask = new Map<string, LoadTask>();
+  for (const row of rows) {
+    const task = byTask.get(row.id) ?? { id: row.id, title: row.title, ref: `${row.projectKey}-${row.number}`, projectId: row.projectId, dueDate: row.dueDate, startDate: row.startDate, estimateMinutes: row.estimateMinutes, assigneeIds: [] };
+    task.assigneeIds.push(row.userId);
+    byTask.set(row.id, task);
+  }
+  return buildWorkload({ people, tasks: [...byTask.values()], weekStarts, leave, weekend: ws?.weekendDays ?? [0, 6] });
 }
 
 // Types, tags and views ---------------------------------------------------------

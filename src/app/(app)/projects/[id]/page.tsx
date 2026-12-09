@@ -1,9 +1,10 @@
-import { CalendarDays, KanbanSquare, LayoutList, Table2 } from "lucide-react";
+import { CalendarDays, GanttChart, KanbanSquare, LayoutList, Table2 } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Board } from "@/components/board";
 import { CalendarView } from "@/components/calendar-view";
+import { GanttView } from "@/components/gantt-view";
 import { ListView } from "@/components/list-view";
 import { TableView } from "@/components/table-view";
 import { FilterBar } from "@/components/task-controls";
@@ -33,6 +34,7 @@ const VIEW_META: Record<ProjectView, { label: string; icon: typeof LayoutList }>
   board: { label: "Board", icon: KanbanSquare },
   table: { label: "Table", icon: Table2 },
   calendar: { label: "Calendar", icon: CalendarDays },
+  gantt: { label: "Timeline", icon: GanttChart },
 };
 
 export default async function ProjectPage({
@@ -61,6 +63,8 @@ export default async function ProjectPage({
       assigneeId: isUuid(query.assignee) ? query.assignee : undefined,
       priority: priorityEnum.enumValues.includes(query.priority as Priority) ? (query.priority as Priority) : undefined,
       listId: listId ?? undefined,
+      typeId: isUuid(query.type) ? query.type : undefined,
+      tag: query.tag,
       q: query.q,
     }),
   ]);
@@ -68,7 +72,7 @@ export default async function ProjectPage({
   const statuses = meta.statuses.map((s) => ({ id: s.id, name: s.name, color: s.color }));
   const lists = meta.lists.map((l) => ({ id: l.id, name: l.name }));
   const done = tasks.filter((t) => t.done).length;
-  const filtered = Boolean(query.assignee || query.priority || query.list || query.q);
+  const filtered = Boolean(query.assignee || query.priority || query.list || query.type || query.tag || query.q);
   const overBudget = project.budgetMinutes !== null && tracked > project.budgetMinutes;
   const currency = (await getWorkspace())?.currency ?? "USD";
   const canEdit = can(user, "projects", "edit");
@@ -110,6 +114,8 @@ export default async function ProjectPage({
               <span className="tabular text-muted">Contract value {formatMoney(project.contractValue, currency)}</span>
             ) : null}
             {project.clientVisible ? <span className="chip bg-brand-soft text-ink">Shared with client</span> : null}
+            {project.isPrivate ? <span className="chip">Private</span> : null}
+            {project.qaRequired ? <span className="chip">QA required</span> : null}
           </div>
         </div>
         <Link href={`/projects/${id}/settings`} className="btn btn-secondary">
@@ -163,6 +169,9 @@ export default async function ProjectPage({
         ) : null}
         {view === "calendar" ? (
           <CalendarView projectId={id} statuses={statuses} tasks={tasks} query={query} today={today} weekStartsOn={weekStartsOn} />
+        ) : null}
+        {view === "gantt" ? (
+          <GanttView projectId={id} projectKey={project.key} statuses={statuses} tasks={tasks} query={query} today={today} readOnly={!canEdit || project.archivedAt !== null} />
         ) : null}
 
         {isUuid(query.task) ? (
