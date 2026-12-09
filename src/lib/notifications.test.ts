@@ -39,7 +39,9 @@ describe("the event catalog", () => {
 
   it("offers only events whose module is built, each with valid defaults", () => {
     expect(LIVE_EVENTS.length).toBeGreaterThan(0);
-    for (const key of ["mentioned", "client_request", "message_received", "meeting_booked"]) expect(LIVE_EVENTS).not.toContain(key);
+    for (const key of ["client_request", "message_received", "meeting_booked"]) expect(LIVE_EVENTS).not.toContain(key);
+    // Mentions arrived with milestone 7, along with the budget and timer reminders.
+    for (const key of ["mentioned", "budget_alert", "timer_running"]) expect(LIVE_EVENTS).toContain(key);
     for (const key of EVENT_KEYS) {
       expect(EMAIL_MODES).toContain(EVENTS[key].email);
       expect(EVENTS[key].label.length).toBeGreaterThan(0);
