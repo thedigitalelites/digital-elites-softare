@@ -9,6 +9,7 @@
  *                                  notifications, automations, webhooks, recurring,
  *                                  time_alerts, digests, reminders, cleanup, backup)
  */
+import "./env";
 import { sql } from "drizzle-orm";
 import { db, pool } from "../src/db/client";
 import { jobRuns } from "../src/db/schema";

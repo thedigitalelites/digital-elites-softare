@@ -4,6 +4,7 @@ import type { ReadableStream as NodeWebStream } from "node:stream/web";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { files } from "@/db/schema";
+import { sameOrigin } from "@/lib/allowed-origins";
 import { audit } from "@/lib/audit";
 import { getCurrentUser, isReady } from "@/lib/auth";
 import { canAccessFiles } from "@/lib/files-data";
@@ -27,9 +28,7 @@ export async function POST(request: Request) {
   if (!user || !isReady(user)) return json(401, { error: "Sign in to upload files." });
 
   // The session cookie is SameSite=Lax, which already keeps other sites from posting here; this is a second lock.
-  const origin = request.headers.get("origin");
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  if (origin && host && new URL(origin).host !== host) return json(403, { error: "This upload did not come from the app." });
+  if (!sameOrigin(request.headers)) return json(403, { error: "This upload did not come from the app." });
 
   const url = new URL(request.url);
   const entity = url.searchParams.get("entity") ?? "";

@@ -3,6 +3,7 @@
  * then makes sure the ready-made automations and service templates exist.
  * Run with: npm run db:migrate
  */
+import "./env";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { db, pool } from "../src/db/client";
 import { ensureLibrary } from "../src/lib/automation/install";

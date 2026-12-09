@@ -10,6 +10,7 @@
  * compares the row counts and the number of migrations with the figures saved
  * beside the backup, and exits with an error if they differ.
  */
+import "./env";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";

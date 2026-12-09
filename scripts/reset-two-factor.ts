@@ -5,6 +5,7 @@
  *
  *   npm run auth:reset-2fa -- owner@example.com
  */
+import "./env";
 import { eq } from "drizzle-orm";
 import { db, pool } from "../src/db/client";
 import { auditLog, recoveryCodes, sessions, users } from "../src/db/schema";

@@ -48,3 +48,6 @@ next-env.d.ts
 /.backups/
 /.mail/
 /e2e/.out/
+
+# the preview script (.devcontainer/preview.sh)
+/.preview/

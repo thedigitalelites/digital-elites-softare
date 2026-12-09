@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { db } from "@/db/client";
 import { imports } from "@/db/schema";
 import { can } from "@/lib/access";
+import { sameOrigin } from "@/lib/allowed-origins";
 import { getCurrentUser, isReady } from "@/lib/auth";
 import { MAX_IMPORT_BYTES, readClickUpCsv, readClickUpJson, type CuExport } from "@/lib/clickup";
 import { ClickUpProblem, fetchClickUp } from "@/lib/clickup-api";
@@ -22,9 +23,7 @@ export async function POST(request: Request) {
   if (!can(user, "settings", "edit")) return refuse(request, "Only people who manage settings can import.");
 
   // The session cookie is SameSite=Lax, which already keeps other sites from posting here; this is a second lock.
-  const origin = request.headers.get("origin");
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  if (origin && host && new URL(origin).host !== host) return new Response("This request did not come from the app.", { status: 403 });
+  if (!sameOrigin(request.headers)) return new Response("This request did not come from the app.", { status: 403 });
 
   const declared = Number(request.headers.get("content-length") ?? 0);
   if (declared > MAX_IMPORT_BYTES + 100_000) return refuse(request, "That file is larger than 25 MB. Export one Space at a time.");

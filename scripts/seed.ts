@@ -9,6 +9,7 @@
  *
  * Every person and company below is invented.
  */
+import "./env";
 import { randomBytes } from "node:crypto";
 import { asc, eq, sql } from "drizzle-orm";
 import { db, pool, type Tx } from "../src/db/client";

@@ -1,0 +1,22 @@
+{
+  // A running copy of the suite with demo data, for looking around.
+  // Open it from GitHub: Code > Codespaces > Create codespace. The README has the steps.
+  "name": "The Digital Elites suite (preview)",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+
+  // The suite itself. It opens in a new browser tab: the app refuses to be shown inside a frame.
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "The Digital Elites suite", "onAutoForward": "openBrowser" },
+    "5432": { "label": "PostgreSQL", "onAutoForward": "ignore" }
+  },
+
+  // Once, when the codespace is made: install, create the database with demo data, build.
+  "postCreateCommand": "bash .devcontainer/preview.sh setup",
+  // Every time it starts or wakes up: start the app and the worker in the background.
+  "postStartCommand": "bash .devcontainer/preview.sh start",
+  // Every time someone opens it: show the address and the demo sign-ins.
+  "postAttachCommand": "bash .devcontainer/preview.sh status"
+}

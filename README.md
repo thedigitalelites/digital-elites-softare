@@ -252,6 +252,34 @@ These are in the specification and planned for later milestones:
 - Redis and a socket server are not part of the Docker set-up yet. The worker reads its queue from PostgreSQL;
   both arrive with the features that need them.
 
+## Preview it in GitHub Codespaces
+
+The quickest way to look around without installing anything. GitHub starts a private machine in the cloud,
+the set-up in `.devcontainer/` installs the suite there with demo data, and the suite opens in a new browser tab.
+
+1. On the repository page choose **Code > Codespaces > Create codespace** on the branch you want to see, or open
+   `https://codespaces.new/thedigitalelites/digital-elites-softare/tree/<branch>`.
+2. Wait for the first set-up to finish. It takes a few minutes, most of it installing and building.
+3. The suite opens in a new tab. If the browser blocks the pop-up, open the **Ports** tab in the codespace and
+   click the address next to port 3000. The terminal shows the same address and the demo sign-ins.
+
+All demo accounts use the password `demo-password-123`: `owner@example.com` (Owner), `priya@example.com`
+(Admin), `tomas@example.com` (Sales rep), `aisha@example.com` (Delivery member) and `client@example.com` (the
+client portal). The owner and the admin are asked to set up two-factor sign-in first; the others go straight in.
+
+Things to know:
+
+- The address works only while the codespace is running, and only for you, signed in to GitHub. GitHub stops an
+  idle codespace after 30 minutes by default; opening it again starts the suite again with the same data.
+- To show it to someone else, right-click port 3000 in the **Ports** tab and change its visibility. Anyone with a
+  public address can sign in with the demo password, so change the passwords first or keep it private.
+- After pulling newer code into the codespace, run `bash .devcontainer/preview.sh update`.
+- It is a preview, not a home for real data: emails are written to `.mail/` instead of being sent, files stay on
+  the codespace's disk, and nightly backups are off. Delete the codespace when you are done; GitHub counts its
+  running time and storage against the monthly allowance of the account that created it.
+
+`preview.sh` also takes `start`, `stop` and `status`. It runs the production build, not the development server.
+
 ## Run it locally
 
 You need Node.js 22 or newer and PostgreSQL 14 or newer. For backups you also need `pg_dump` and `pg_restore`
@@ -264,6 +292,9 @@ npm run db:migrate            # creates the tables
 npm run dev                   # http://localhost:3000
 npm run worker                # in a second terminal: email, reminders, backups
 ```
+
+The command-line scripts (`db:migrate`, `db:seed`, `worker`, `backup:restore`) read `.env` themselves, the same
+file `next dev` reads. A value already set in the environment wins over the file.
 
 Open the app and it takes you to the setup page, where you create the workspace and your owner account. The
 owner is asked to set up two-factor sign-in straight away, so have an authenticator app ready.
