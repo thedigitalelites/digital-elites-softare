@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { DueDate, EmptyState, PriorityFlag, Progress, ProjectStatusPill } from "@/components/ui";
 import { DoneToggle } from "@/components/task-controls";
-import { requireStaff } from "@/lib/auth";
+import { can } from "@/lib/access";
+import { requireStaff, type SessionUser } from "@/lib/auth";
 import { getHomeStats, listMyTasks, listProjects, listRecentActivity } from "@/lib/data";
 import { formatDate, formatMinutes, formatWeekday, relativeTime, startOfWeek } from "@/lib/format";
 import { taskHref } from "@/lib/urls";
@@ -18,9 +19,47 @@ function Stat({ value, label, tone }: { value: string; label: string; tone?: "da
   );
 }
 
+/** Home for roles that do not open Projects: a greeting and the places the role does open. */
+function PlacesHome({ user, today }: { user: SessionUser; today: string }) {
+  const places = [
+    can(user, "deals") && { href: "/sales", label: "Pipeline", hint: "Open deals by stage" },
+    can(user, "contacts") && { href: "/sales/leads", label: "Leads", hint: "New enquiries and leads to work" },
+    can(user, "contacts") && { href: "/sales/contacts", label: "Contacts", hint: "People at clients and prospects" },
+    can(user, "quotes") && { href: "/quotes", label: "Quotes", hint: "Quotes sent and waiting" },
+    can(user, "clients") && { href: "/clients", label: "Clients", hint: "Client accounts" },
+    can(user, "invoices") && { href: "/finance", label: "Invoices", hint: "Invoices and payments" },
+    can(user, "finance_reports") && { href: "/finance/reports", label: "Finance reports", hint: "Who owes what, income and profit" },
+    { href: "/expenses", label: "Expenses", hint: "Claim an expense or check your claims" },
+    { href: "/leave", label: "Time off", hint: "Ask for leave and see who is away" },
+    { href: "/inbox", label: "Inbox", hint: "Everything that needs your attention" },
+  ].filter((place): place is { href: string; label: string; hint: string } => Boolean(place));
+  return (
+    <>
+      <header className="mb-6">
+        <p className="text-muted">
+          {formatWeekday(today)}, {formatDate(today)}
+        </p>
+        <h1 className="page-title">Hello, {user.name.split(/\s+/)[0]}</h1>
+        <p className="mt-1 text-body">You are signed in as {user.roleName}.</p>
+      </header>
+      <ul className="max-w-2xl divide-y divide-line border-y border-line">
+        {places.map((place) => (
+          <li key={place.href} className="flex flex-wrap items-baseline gap-x-4 py-2.5">
+            <Link href={place.href} className="w-40 font-bold text-ink hover:underline">
+              {place.label}
+            </Link>
+            <span className="text-muted">{place.hint}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 export default async function HomePage() {
   const user = await requireStaff();
   const { today, weekStartsOn } = await getToday();
+  if (!can(user, "projects")) return <PlacesHome user={user} today={today} />;
   const weekStart = startOfWeek(today, weekStartsOn);
   const [stats, myTasks, projects, activity] = await Promise.all([
     getHomeStats(user, today, weekStart),

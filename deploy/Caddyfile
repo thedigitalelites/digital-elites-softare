@@ -1,0 +1,35 @@
+# HTTPS for the suite. Caddy gets and renews the certificates by itself and
+# redirects http to https. The DNS records for APP_DOMAIN (and STAGING_DOMAIN,
+# when staging is used) must point at this server, and ports 80 and 443 must be
+# open, before the first start.
+{
+	email {$ACME_EMAIL}
+}
+
+(suite) {
+	encode zstd gzip
+
+	# Uploads are streamed to storage. The app enforces the size limit set under
+	# Admin, Files and backups; this is only a ceiling above it.
+	request_body {
+		max_size 5100MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+}
+
+{$APP_DOMAIN} {
+	import suite
+	reverse_proxy app:3000
+}
+
+# Staging. Answers only while the staging profile is running; without a
+# STAGING_DOMAIN it listens on a name nobody outside the server can reach.
+{$STAGING_DOMAIN} {
+	import suite
+	header X-Robots-Tag "noindex, nofollow"
+	reverse_proxy staging-app:3000
+}

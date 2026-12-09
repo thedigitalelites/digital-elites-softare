@@ -1,27 +1,31 @@
+import { CustomFieldsCard } from "@/components/custom-fields-card";
+import { templateOptions } from "@/lib/template-data";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { deleteListAction, deleteStatusAction, setProjectArchivedAction } from "@/actions/projects";
 import { ActionButton, ConfirmButton } from "@/components/forms";
-import { ListAddForm, ProjectSettingsForm, StatusAddForm, StatusEditForm } from "@/components/project-forms";
-import { PageHeader } from "@/components/ui";
-import { isAdmin } from "@/lib/access";
-import { requireStaff } from "@/lib/auth";
-import { getProject, getProjectMeta, listClients } from "@/lib/data";
+import { ListAddForm, ProjectSettingsForm, StatusAddForm, StatusEditForm, TasksFromTemplateForm } from "@/components/project-forms";
+import { Editable, PageHeader, ViewOnlyNote } from "@/components/ui";
+import { can } from "@/lib/access";
+import { requireCan } from "@/lib/auth";
+import { getProject, getProjectMeta, listClients, listStaff } from "@/lib/data";
 import { isUuid } from "@/lib/urls";
 
 export const metadata: Metadata = { title: "Project settings" };
 
 export default async function ProjectSettingsPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requireStaff();
+  const user = await requireCan("projects");
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const project = await getProject(user, id);
   if (!project) notFound();
-  const [meta, clients] = await Promise.all([getProjectMeta(id), listClients()]);
+  const [meta, clients, staff, taskTemplates] = await Promise.all([getProjectMeta(id), listClients(), listStaff(), templateOptions("task_list")]);
 
   return (
     <div className="max-w-3xl">
+      {can(user, "projects", "edit") ? null : <ViewOnlyNote what="this project" />}
+      <Editable when={can(user, "projects", "edit")}>
       <p className="mb-2">
         <Link href={`/projects/${id}`} className="link">
           Back to {project.name}
@@ -44,10 +48,26 @@ export default async function ProjectSettingsPage({ params }: { params: Promise<
             dueDate: project.dueDate,
             budgetMinutes: project.budgetMinutes,
             clientVisible: project.clientVisible,
+            leadId: project.leadId,
           }}
           clients={clients.map((c) => ({ id: c.id, name: c.name }))}
+          staff={staff}
         />
       </section>
+
+      <div className="mb-10 empty:hidden">
+        <CustomFieldsCard user={user} entity="project" recordId={id} canEdit={project.archivedAt === null} />
+      </div>
+
+      {taskTemplates.length > 0 && can(user, "projects", "create") && project.archivedAt === null ? (
+        <section className="mb-10" aria-labelledby="tft-title">
+          <h2 id="tft-title" className="section-title">
+            Add tasks from a template
+          </h2>
+          <p className="hint mb-3">Adds every task in the template to this project. Due dates are counted from today. Templates are kept under Automation, Templates.</p>
+          <TasksFromTemplateForm projectId={id} templates={taskTemplates} />
+        </section>
+      ) : null}
 
       <section className="mb-10" aria-labelledby="statuses-title">
         <h2 id="statuses-title" className="section-title">
@@ -98,7 +118,7 @@ export default async function ProjectSettingsPage({ params }: { params: Promise<
         <ListAddForm projectId={id} />
       </section>
 
-      {isAdmin(user.role) ? (
+      {can(user, "projects", "delete") ? (
         <section aria-labelledby="archive-title" className="rounded-xl border border-line-strong p-4">
           <h2 id="archive-title" className="section-title">
             {project.archivedAt ? "Restore project" : "Archive project"}
@@ -121,6 +141,7 @@ export default async function ProjectSettingsPage({ params }: { params: Promise<
           )}
         </section>
       ) : null}
+      </Editable>
     </div>
   );
 }

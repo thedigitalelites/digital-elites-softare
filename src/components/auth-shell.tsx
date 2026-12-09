@@ -9,16 +9,19 @@ export function AuthShell({
   intro,
   children,
   footer,
+  wide = false,
 }: {
   title: string;
   intro?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  /** A wider column, for account pages that hold a table. */
+  wide?: boolean;
 }) {
   return (
     <div className="flex min-h-screen flex-col">
       <div className="h-2.5 bg-bar" />
-      <div className="mx-auto w-full max-w-[26rem] flex-1 px-6 pb-16 pt-14">
+      <div className={`mx-auto w-full flex-1 px-6 pb-16 pt-14 ${wide ? "max-w-[52rem]" : "max-w-[26rem]"}`}>
         <Wordmark name={appName} />
         <div className="mt-10 h-[3px] w-10 rounded-full bg-brand" aria-hidden />
         <h1 className="page-title mt-4">{title}</h1>

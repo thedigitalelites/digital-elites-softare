@@ -27,6 +27,8 @@
   --danger-soft: #fdeeec;
   --warn: #9a6400;
   --warn-soft: #fdf3d8;
+  --info: #1d5fb8;
+  --info-soft: #e7f1fb;
 }
 
 @theme inline {
@@ -49,6 +51,8 @@
   --color-danger-soft: var(--danger-soft);
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
   --font-sans: "Inter Tight Variable", "Inter Tight", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -298,6 +302,58 @@
     background: var(--canvas);
   }
 
+  /* An on/off switch: a button with role="switch". Same look as the Switch component; the words beside it say the state. */
+  .switch {
+    background: var(--canvas);
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    cursor: pointer;
+    flex-shrink: 0;
+    height: 24px;
+    position: relative;
+    transition: background-color 120ms;
+    width: 44px;
+  }
+  .switch::after {
+    background: var(--surface);
+    border-radius: 999px;
+    box-shadow: 0 1px 2px rgba(17, 17, 17, 0.35);
+    content: "";
+    height: 18px;
+    left: 2px;
+    position: absolute;
+    top: 2px;
+    transition: left 120ms;
+    width: 18px;
+  }
+  .switch[aria-checked="true"] {
+    background: var(--brand);
+    border-color: var(--brand-line);
+  }
+  .switch[aria-checked="true"]::after {
+    left: 22px;
+  }
+  .switch:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+
+  /* A secret or URL shown for copying: monospace digits, wraps anywhere. */
+  .code {
+    background: var(--canvas);
+    border-radius: 6px;
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 0.86rem;
+    overflow-wrap: anywhere;
+    padding: 2px 6px;
+  }
+  pre.code {
+    line-height: 1.5;
+    overflow-x: auto;
+    padding: 12px 14px;
+    white-space: pre-wrap;
+  }
+
   .skeleton {
     animation: skeleton-pulse 1.4s ease-in-out infinite;
     background: var(--canvas);
@@ -324,8 +380,35 @@
     .drawer {
       animation: none;
     }
+    .switch,
+    .switch::after {
+      transition: none;
+    }
     .btn {
       transition: none;
     }
+  }
+}
+
+/*
+ * Printing a quote or invoice. The page's navigation and controls carry the
+ * print:hidden utility; here the sheet loses its screen frame so it fills the
+ * paper, and colours are kept so the document looks as it does on screen.
+ */
+@media print {
+  @page {
+    margin: 16mm;
+  }
+  html,
+  body {
+    background: #fff;
+  }
+  .doc-sheet {
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 }

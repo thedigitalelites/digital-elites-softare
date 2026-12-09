@@ -7,7 +7,7 @@ import { db, type Tx } from "@/db/client";
 import { projects, tasks, timeEntries } from "@/db/schema";
 import { canEditTimeEntry } from "@/lib/access";
 import { audit } from "@/lib/audit";
-import { requireStaff } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { fail, firstIssue, formValues, zCheckbox, zId, zOptionalId, zText, type FormState } from "@/lib/forms";
 import { formatMinutes, isIsoDate, parseDuration } from "@/lib/format";
 import { getToday } from "@/lib/workspace";
@@ -53,7 +53,7 @@ async function stopRunning(userId: string, tx: Tx): Promise<number | null> {
 }
 
 export async function startTimerAction(target: { taskId?: string; projectId?: string }): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   const parsed = z.object({ taskId: zId.optional(), projectId: zId.optional() }).safeParse(target);
   if (!parsed.success) return fail("That task could not be found.");
   const found = await resolveTarget(parsed.data.taskId ?? null, parsed.data.projectId ?? null);
@@ -76,7 +76,7 @@ export async function startTimerAction(target: { taskId?: string; projectId?: st
 }
 
 export async function stopTimerAction(): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   const minutes = await db.transaction((tx) => stopRunning(user.id, tx));
   refresh();
   if (minutes === null) return { ok: "No timer was running." };
@@ -94,7 +94,7 @@ const logSchema = z.object({
 
 /** Adds a finished time entry by hand. */
 export async function logTimeAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   const parsed = logSchema.safeParse(formValues(formData));
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const { duration, workDate, note, billable } = parsed.data;
@@ -134,11 +134,13 @@ export async function logTimeAction(_prev: FormState, formData: FormData): Promi
 }
 
 export async function deleteTimeEntryAction(entryId: string): Promise<FormState> {
-  const user = await requireStaff();
+  const user = await requireCan("projects", "edit");
   if (!zId.safeParse(entryId).success) return fail("That entry could not be found.");
   const [entry] = await db.select().from(timeEntries).where(eq(timeEntries.id, entryId)).limit(1);
   if (!entry) return fail("That entry no longer exists.");
   if (!canEditTimeEntry(user, entry)) return fail("You can only delete your own time.");
+  // Time on an invoice, even a draft one, is what the client is being charged for.
+  if (entry.invoiceId) return fail("This time is on an invoice, so it cannot be deleted. Void or delete the invoice first.");
   await db.delete(timeEntries).where(eq(timeEntries.id, entryId));
   await audit({
     actorId: user.id,

@@ -1,17 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DoneToggle } from "@/components/task-controls";
-import { DueDate, EmptyState, PageHeader, PriorityFlag, StatusPill } from "@/components/ui";
-import { requireStaff } from "@/lib/auth";
+import { DueDate, Editable, EmptyState, PageHeader, PriorityFlag, StatusPill } from "@/components/ui";
+import { requireCan } from "@/lib/auth";
 import { listMyTasks, type MyTask } from "@/lib/data";
 import { addDays, startOfWeek } from "@/lib/format";
 import { taskHref } from "@/lib/urls";
 import { getToday } from "@/lib/workspace";
+import { can } from "@/lib/access";
 
 export const metadata: Metadata = { title: "My tasks" };
 
 export default async function MyTasksPage() {
-  const user = await requireStaff();
+  const user = await requireCan("projects");
   const [{ today, weekStartsOn }, tasks] = await Promise.all([getToday(), listMyTasks(user)]);
   const weekEnd = addDays(startOfWeek(today, weekStartsOn), 6);
 
@@ -25,6 +26,7 @@ export default async function MyTasksPage() {
 
   return (
     <>
+      <Editable when={can(user, "projects", "edit")}>
       <PageHeader title="My tasks" description="Open tasks assigned to you across every project." />
       {groups.length === 0 ? (
         <EmptyState title="You are all caught up">Nothing open is assigned to you right now.</EmptyState>
@@ -62,6 +64,7 @@ export default async function MyTasksPage() {
           ))}
         </div>
       )}
+      </Editable>
     </>
   );
 }

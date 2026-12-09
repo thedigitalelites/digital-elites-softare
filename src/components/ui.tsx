@@ -174,3 +174,22 @@ export function Wordmark({ name }: { name: string }) {
     </span>
   );
 }
+
+/**
+ * Wraps a part of a page that changes things. When the viewer's role may only
+ * view, every control inside is switched off, so the details stay readable
+ * but nothing can be submitted. The server refuses the change as well.
+ */
+export function Editable({ when, children }: { when: boolean; children: ReactNode }) {
+  if (when) return <>{children}</>;
+  return (
+    <fieldset disabled className="m-0 min-w-0 border-0 p-0" data-read-only>
+      {children}
+    </fieldset>
+  );
+}
+
+/** A line explaining why a page's controls are switched off. */
+export function ViewOnlyNote({ what = "this" }: { what?: string }) {
+  return <p className="alert mb-5 bg-canvas text-body">Your role can view {what} but not change it.</p>;
+}

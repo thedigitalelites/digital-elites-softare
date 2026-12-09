@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { EmptyState, PageHeader } from "@/components/ui";
-import { requireAdmin } from "@/lib/auth";
+import { requireCan } from "@/lib/auth";
 import { AUDIT_PAGE_SIZE, listAudit } from "@/lib/data";
 import { one, type SearchParams } from "@/lib/urls";
 import { getWorkspace } from "@/lib/workspace";
@@ -9,7 +9,7 @@ import { getWorkspace } from "@/lib/workspace";
 export const metadata: Metadata = { title: "Audit log" };
 
 export default async function AuditPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const admin = await requireAdmin();
+  const admin = await requireCan("audit");
   const requested = Number(one((await searchParams).page) ?? "1");
   const page = Number.isInteger(requested) && requested >= 1 && requested <= 10000 ? requested : 1;
   const [rows, ws] = await Promise.all([listAudit(admin, page), getWorkspace()]);
@@ -47,7 +47,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
               {rows.slice(0, AUDIT_PAGE_SIZE).map((r) => (
                 <tr key={r.id}>
                   <td className="tabular whitespace-nowrap text-body">{stamp.format(r.createdAt)}</td>
-                  <td className="font-semibold text-ink">{r.actorName ?? "Removed user"}</td>
+                  <td className="font-semibold text-ink">{r.actorName ?? (r.actorId ? "Removed user" : (r.via ?? "System"))}</td>
                   <td>{r.summary}</td>
                   <td className="text-muted">{r.action}</td>
                 </tr>

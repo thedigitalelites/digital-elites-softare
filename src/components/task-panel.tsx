@@ -1,11 +1,13 @@
 import { X } from "lucide-react";
 import Link from "next/link";
 import { deleteTimeEntryAction } from "@/actions/time";
-import { canEditTimeEntry } from "@/lib/access";
+import { can, canEditTimeEntry } from "@/lib/access";
 import type { SessionUser } from "@/lib/auth";
 import { getRunningTimer, getTaskDetail, listStaff, type ListRow, type StatusRow } from "@/lib/data";
 import { formatDate, formatMinutes, relativeTime } from "@/lib/format";
 import { projectHref, type ProjectQuery } from "@/lib/urls";
+import { Attachments } from "./attachments";
+import { CustomFieldsCard } from "./custom-fields-card";
 import { ConfirmButton } from "./forms";
 import {
   AssigneePicker,
@@ -119,7 +121,9 @@ async function PanelBody({
           </Link>
         ) : null}
         <span className="ml-auto flex items-center gap-2">
-          <DeleteTaskButton taskId={task.id} afterHref={parent ? projectHref(projectId, query, { task: parent.id }) : closeHref} />
+          {can(user, "projects", "delete") ? (
+            <DeleteTaskButton taskId={task.id} afterHref={parent ? projectHref(projectId, query, { task: parent.id }) : closeHref} />
+          ) : null}
           <Link href={closeHref} scroll={false} className="btn btn-ghost btn-sm" aria-label="Close task">
             <X size={15} aria-hidden />
             Close
@@ -193,6 +197,15 @@ async function PanelBody({
             </div>
           </section>
         )}
+
+        <CustomFieldsCard user={user} entity="task" recordId={task.id} />
+
+        <section aria-labelledby="files-title">
+          <h3 id="files-title" className="section-title mb-2">
+            Files
+          </h3>
+          <Attachments user={user} entity="task" entityId={task.id} />
+        </section>
 
         <section aria-labelledby="time-title">
           <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2">
